@@ -1,0 +1,22 @@
+{
+  "id": "./",
+  "name": "烟雨观星",
+  "short_name": "观星",
+  "description": "烟雨江湖存档查看、模拟与规划工具",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0c111b",
+  "theme_color": "#142c3b",
+  "categories": ["utilities", "games"],
+  "icons": [
+    {
+      "src": "./assets/iosGuanxing.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+name: Deploy PWA to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - codex/release-v3.1.0
+    paths:
+      - 'web/**'
+      - 'awash/**'
+      - 'dev/build_awash_browser.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'assets/iosGuanxing.png'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+      - name: Prepare static PWA
+        shell: bash
+        run: |
+          mkdir -p _site/assets
+          cp -R web/. _site/
+          cp -R awash _site/awash
+          cp assets/iosGuanxing.png _site/assets/iosGuanxing.png
+          node dev/build_awash_browser.mjs _site/shared/awash-browser-worker.js
+          sed -i "s/__BUILD_ID__/${GITHUB_SHA}/g" _site/service-worker.js
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,11 @@
+{
+  "name": "ios-guanxing-web-build",
+  "private": true,
+  "scripts": {
+    "build:awash-browser": "node dev/build_awash_browser.mjs",
+    "test:pwa": "node tests/test_pwa.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  }
+}

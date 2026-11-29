@@ -5,6 +5,7 @@ __pycache__/
 build/
 dist/
 output/
+node_modules/
 *.har
 *.dpapi
 keys.local.json

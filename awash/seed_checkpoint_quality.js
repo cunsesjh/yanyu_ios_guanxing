@@ -322,11 +322,26 @@ async function runLocal(data) {
         };
     }
     const steps = checkpoint.steps.concat(solved.route.steps || []);
-    const replayed = localContext.WashSearchV2.replay(
-        data.rootRaw,
-        data.targets,
-        steps
-    );
+    let replayed;
+    try {
+        replayed = localContext.WashSearchV2.replay(
+            data.rootRaw,
+            data.targets,
+            steps
+        );
+    } catch (error) {
+        // A speculative checkpoint can occasionally produce a native/WASM
+        // route whose lock relay cannot be materialized by the canonical
+        // replay engine. That invalidates this candidate, not the complete
+        // search request. Keep scanning the remaining checkpoints so both
+        // the desktop pool and the browser worker can still return a route.
+        return {
+            ok: false,
+            source: checkpoint.source,
+            status: 'materialization-rejected',
+            stopReason: 'checkpoint-replay-rejected',
+        };
+    }
     return {
         ok: replayed.ok,
         source: checkpoint.source,
@@ -350,6 +365,15 @@ async function runLocal(data) {
         status: solved.status,
         stopReason: solved.stopReason,
     };
+}
+
+// The browser bundle replaces worker_threads with an in-worker adapter. Keep
+// the actual checkpoint runner private in Node, but expose it inside that
+// explicitly marked runtime so the adapter can preserve the same scheduling
+// and cancellation behavior without spawning a Node worker.
+if (typeof globalThis !== 'undefined'
+    && globalThis.__AWASH_BROWSER_RUNTIME__) {
+    globalThis.__awashRunCheckpoint = runLocal;
 }
 
 async function solveSeedCheckpointQuality(

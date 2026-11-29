@@ -214,9 +214,7 @@
         for (let index = 0; index < branches.length; index++) {
             if (!running || id !== request) return;
             onProgress(`AWASH 正在规划路线 ${index + 1}/${branches.length}…`);
-            const response = await fetch(apiUrl, {method: 'POST',
-                headers: {'Content-Type': 'application/json'}, signal: awashController.signal,
-                body: JSON.stringify({raw: input.initialState, targets: branches[index],
+            const requestBody = {raw: input.initialState, targets: branches[index],
                     budget: input.options.maxTotalPills,
                     options: {budget: input.options.maxTotalPills,
                         // The initial-route WASM is instantiated per worker.
@@ -236,11 +234,22 @@
                         limits: {maxRuntimeMs: 600000, maxExpandedNodes: 500000,
                             maxWashSteps: 2000000, maxUniqueStates: 300000},
                         runtime: {beamWidth: 150, chainBeamWidth: 24, maxDepth: 150,
-                            maxRunWashes: 1000, maxPolicyWashes: 300000}}})});
+                            maxRunWashes: 1000, maxPolicyWashes: 300000}}};
             let payload;
-            try { payload = await response.json(); }
-            catch (_) { throw new Error(`AWASH 服务返回非 JSON（HTTP ${response.status}），请确认已运行支持 AWASH 的本地程序。`); }
-            if (!response.ok) throw new Error(payload?.error || `AWASH 请求失败（HTTP ${response.status}）。`);
+            if (globalThis.AWashBrowserClient
+                && AWashBrowserClient.supported()) {
+                payload = await AWashBrowserClient.search(requestBody, {
+                    signal: awashController.signal,
+                    onProgress,
+                });
+            } else {
+                const response = await fetch(apiUrl, {method: 'POST',
+                    headers: {'Content-Type': 'application/json'}, signal: awashController.signal,
+                    body: JSON.stringify(requestBody)});
+                try { payload = await response.json(); }
+                catch (_) { throw new Error(`AWASH 服务返回非 JSON（HTTP ${response.status}），请确认已运行支持 AWASH 的本地程序。`); }
+                if (!response.ok) throw new Error(payload?.error || `AWASH 请求失败（HTTP ${response.status}）。`);
+            }
             const route = AutoWash2RouteView.normalizeRoute(payload.route, index, name);
             if (route) {
                 routes.push(route);
