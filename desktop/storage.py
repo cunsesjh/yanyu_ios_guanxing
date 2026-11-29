@@ -197,14 +197,22 @@ class Store:
             remaining = [row for row in rows if row['id'] != ident]
             self.select(remaining[0]['id'] if remaining else None)
 
-    def delete_older_account_snapshots(self, keep_ident, account=None, session_ref=None):
-        """Keep the new snapshot and remove older snapshots for only that account."""
+    def delete_older_account_snapshots(self, keep_ident, account=None, session_ref=None,
+                                       platform=None, area=None):
+        """Remove older snapshots for the same platform, area and account only."""
         account = str(account or '').strip().lower()
+        platform = str(platform or '').strip().lower()
+        area = str(area or '').strip().lower()
         for row in self.list_snapshots():
             if row['id'] == keep_ident:
                 continue
             matches = bool(session_ref and row.get('session_ref') == session_ref)
-            if account and not matches:
+            same_save_scope = (
+                account and platform and area
+                and str(row.get('platform') or '').strip().lower() == platform
+                and str(row.get('area') or '').strip().lower() == area
+            )
+            if same_save_scope and not matches:
                 try:
                     data = self.load_snapshot(row['id'])
                     matches = str(data.get('EncryptID') or '').strip().lower() == account

@@ -22,7 +22,8 @@ class DownloadService:
         row = self.store.save_snapshot(data, session['platform'], session['area'], version,
                                        session_ref=session_ref)
         self.store.delete_older_account_snapshots(
-            row['id'], account=session.get('account'), session_ref=session_ref)
+            row['id'], account=session.get('account'), session_ref=session_ref,
+            platform=session.get('platform'), area=session.get('area'))
         return dict(row=row, session=session, warning=warning)
 
     def download_from_har(self, har_path, progress=lambda text: None):

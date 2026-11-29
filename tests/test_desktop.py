@@ -53,6 +53,10 @@ class DesktopTests(unittest.TestCase):
             dict(DATA, EncryptID=SESSION['account']), 'ios', '1', '73570', current_ref)
         legacy_current = self.store.save_snapshot(
             dict(DATA, EncryptID=SESSION['account']), 'ios', '1', '73571')
+        same_account_other_area = self.store.save_snapshot(
+            dict(DATA, EncryptID=SESSION['account']), 'ios', '36', '73571')
+        same_account_other_platform = self.store.save_snapshot(
+            dict(DATA, EncryptID=SESSION['account']), 'android', '1', '73571')
         other = self.store.save_snapshot(
             dict(DATA, EncryptID=other_session['account']), 'ios', '1', '73572', other_ref)
 
@@ -61,9 +65,14 @@ class DesktopTests(unittest.TestCase):
             result = DownloadService(self.store).download(SESSION)
 
         remaining = {row['id'] for row in self.store.list_snapshots()}
-        self.assertEqual(remaining, {result['row']['id'], other['id']})
+        self.assertEqual(remaining, {
+            result['row']['id'], other['id'], same_account_other_area['id'],
+            same_account_other_platform['id'],
+        })
         self.assertFalse((self.store.snapshots / old_current['id']).exists())
         self.assertFalse((self.store.snapshots / legacy_current['id']).exists())
+        self.assertTrue((self.store.snapshots / same_account_other_area['id']).exists())
+        self.assertTrue((self.store.snapshots / same_account_other_platform['id']).exists())
         self.assertTrue((self.store.snapshots / other['id']).exists())
         self.assertEqual(self.store.selected()['id'], result['row']['id'])
 
