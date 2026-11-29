@@ -39,10 +39,6 @@ self.onmessage = async event => {
             )),
             parallelPity: false,
         }, request.options || {});
-        // The browser adapter runs checkpoint jobs inside this single Web
-        // Worker. A larger pool would only interleave access to the shared
-        // WASM state; it cannot add CPU parallelism and may corrupt a route.
-        options.concurrency = 1;
         options.parallelPity = false;
         const result = await solveJoint(
             request.raw || {}, request.targets || [], options

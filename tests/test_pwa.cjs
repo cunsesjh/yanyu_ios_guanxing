@@ -32,12 +32,18 @@ for (const page of pages) {
 const bootstrap = fs.readFileSync(path.join(web, 'pwa.js'), 'utf8');
 assert.match(bootstrap, /location\.hostname === '127\.0\.0\.1'/);
 assert.match(bootstrap, /pwa-test/);
+assert.match(bootstrap, /pwa-theme\.css/);
+assert.match(bootstrap, /iosGuanxingPwaTheme/);
+assert.match(bootstrap, /page=hs/);
+assert.match(bootstrap, /new URL\('guishi\/index\.html\?page=hs', root\)/);
+assert.match(bootstrap, /pwa-theme-toggle/);
 assert.match(bootstrap, /serviceWorker\.register/);
 assert.match(bootstrap, /manifest\.webmanifest/);
 
 const worker = fs.readFileSync(path.join(web, 'service-worker.js'), 'utf8');
 assert.match(worker, /__BUILD_ID__/);
 assert.match(worker, /SKIP_WAITING/);
+assert.match(worker, /pwa-theme\.css/);
 assert.match(worker, /request\.mode === 'navigate'/);
 
 const autoHtml = fs.readFileSync(path.join(web, 'auto/index.html'), 'utf8');
@@ -60,8 +66,20 @@ assert.match(browserClient, /pwa-test/);
 const browserWorker = fs.readFileSync(
     path.join(root, 'awash/browser/worker_entry.js'), 'utf8'
 );
-assert.match(browserWorker, /options\.concurrency = 1/);
 assert.match(browserWorker, /options\.parallelPity = false/);
+const browserShim = fs.readFileSync(
+    path.join(root, 'awash/browser/node_shims.js'), 'utf8'
+);
+assert.match(browserShim, /awash-browser-checkpoint-worker\.js/);
+assert.match(browserShim, /this\.handlers\.message\.forEach\(handler => handler\(message\)\)/);
+assert.doesNotMatch(
+    fs.readFileSync(path.join(root, 'awash/seed_checkpoint_quality.js'), 'utf8'),
+    /__AWASH_CHECKPOINT_WORKER_FACTORY__/,
+    'checkpoint workers must use the isolated browser Worker adapter'
+);
+assert.ok(fs.existsSync(
+    path.join(root, 'awash/browser/checkpoint_worker_entry.js')
+));
 
 const workflow = fs.readFileSync(
     path.join(root, '.github/workflows/deploy-pages.yml'), 'utf8'

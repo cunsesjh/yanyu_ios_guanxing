@@ -28,7 +28,7 @@
         if (typeof _importFeedback === 'function') _importFeedback(true);
         setMessage('正在读取存档…', false);
         try {
-            // 统一入口：.yanyu（本地解密）或明文 JSON，其余一律拒绝
+            // 网页端只接受明文 JSON 存档。
             var result = await decryptSaveFile(file);
             if (typeof saveShareStore !== 'function' || !saveShareStore(result.data, {
                 version: result.version,
@@ -54,35 +54,9 @@
         renderHomeState();
 
         // 自动加载通道（由 export-plain\write_last_import.ps1 生成 bin\web\last-import.js）
-        //   新版：window.__latestYanyuB64（密文，本地解密；必要时询问授权码）
-        //   兼容：window.__latestPlainSave（老的明文 json）
-        var autoYanyu = (typeof window !== 'undefined' && window.__latestYanyuB64) ? window.__latestYanyuB64 : '';
+        //   window.__latestPlainSave（明文 JSON）
         var autoSave = (typeof window !== 'undefined' && window.__latestPlainSave) ? window.__latestPlainSave : null;
-        if (autoYanyu && typeof decryptSaveBytes === 'function' && typeof _b64ToBytes === 'function') {
-            decryptSaveBytes(_b64ToBytes(autoYanyu),
-                (typeof window !== 'undefined' && window.__latestYanyuName) || '', true)
-                .then(function (result) {
-                    if (typeof saveShareStore === 'function' && saveShareStore(result.data, {
-                        version: result.version,
-                        platform: result.platform || '',
-                        channel: '',
-                        format: result.format || 'json'
-                    })) {
-                        renderHomeState();
-                    } else {
-                        setMessage('浏览器无法保存存档，请允许本地存储或释放空间后重试；本地 dat.json 不受影响。', true);
-                    }
-                })
-                .catch(function (err) {
-                    var message = err && err.message ? String(err.message) : '';
-                    if (message === 'YANYU_CODE_WRONG') setMessage('授权码不对，请重新导入存档', true);
-                    else if (message === '已取消导入') setMessage('已取消导入，可手动选择存档', true);
-                    else setMessage(message || '自动导入失败，请手动选择存档', true);
-                    if (typeof console !== 'undefined' && console.warn) {
-                        console.warn('[last-import]', err && err.message ? err.message : err);
-                    }
-                });
-        } else if (autoSave && typeof saveShareStore === 'function') {
+        if (autoSave && typeof saveShareStore === 'function') {
             var ok = saveShareStore(autoSave.data || autoSave, {
                 version: '明文',
                 platform: autoSave.platform || '',

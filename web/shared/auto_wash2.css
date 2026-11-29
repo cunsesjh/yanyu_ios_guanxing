@@ -1,45 +1,46 @@
-#autoWash2ModePanel { color: var(--text-primary, #e6edf6); }
-#autoWash2ModePanel .w2-note { display: flex; flex-wrap: wrap; gap: 8px 20px; border: 1px solid #356459; background: #142e2b; padding: 16px; border-radius: 12px; line-height: 1.7; }
-#autoWash2ModePanel .w2-note strong { color: #8de3cb; }
-#autoWash2ModePanel .w2-section { margin-top: 18px; padding: 20px; border: 1px solid var(--border-color, #2b3c53); border-radius: 12px; background: var(--bg-card, #121b28); }
+#autoWash2ModePanel { color: var(--text-primary, #1b2c46); }
+#autoWash2ModePanel .w2-note { display: flex; flex-wrap: wrap; gap: 8px 20px; border: 1px solid #a8d8ca; background: #edf9f5; padding: 16px; border-radius: 12px; line-height: 1.7; }
+#autoWash2ModePanel .w2-note strong { color: #197a66; }
+#autoWash2ModePanel .w2-section { margin-top: 18px; padding: 20px; border: 1px solid var(--border-color, #c5dbf4); border-radius: 12px; background: var(--bg-card, rgba(255,255,255,.9)); box-shadow: 0 8px 24px rgba(38,82,152,.08); }
 #autoWash2ModePanel h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 16px; font-size: 16px; }
-#autoWash2ModePanel h3 > span { color: #68dbc0; font-size: 13px; }
-#autoWash2ModePanel h3 > strong { margin-left: auto; font-size: 13px; color: #b7a0eb; }
+#autoWash2ModePanel h3 > span { color: #258b75; font-size: 13px; }
+#autoWash2ModePanel h3 > strong { margin-left: auto; font-size: 13px; color: #7754a5; }
 #autoWash2ModePanel .w2-fields { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; }
-#autoWash2ModePanel label { display: grid; gap: 8px; flex: 1; min-width: 145px; font-size: 13px; color: #c1cde0; }
-#autoWash2ModePanel select, #autoWash2ModePanel input { width: 100%; min-height: 40px; box-sizing: border-box; border: 1px solid #2b3c53; border-radius: 8px; padding: 8px 12px; color: #e6edf6; background: #151f2e; }
-#autoWash2ModePanel .w2-stock { display: grid; gap: 10px; padding: 0 14px 8px; font-size: 12px; color: #9babc2; }
-#autoWash2ModePanel .w2-stock strong { font-size: 20px; color: #e8c075; }
-#autoWash2ModePanel .w2-muted { font-size: 13px; line-height: 1.8; color: #9babc2; margin: 12px 0; }
+#autoWash2ModePanel label { display: grid; gap: 8px; flex: 1; min-width: 145px; font-size: 13px; color: var(--text-secondary, #5b6c86); }
+#autoWash2ModePanel select, #autoWash2ModePanel input { width: 100%; min-height: 40px; box-sizing: border-box; border: 1px solid var(--border-color, #c5dbf4); border-radius: 8px; padding: 8px 12px; color: var(--text-primary, #1b2c46); background: var(--bg-secondary, #f4f9ff); }
+#autoWash2ModePanel .w2-stock { display: grid; gap: 10px; padding: 0 14px 8px; font-size: 12px; color: var(--text-secondary, #5b6c86); }
+#autoWash2ModePanel .w2-stock strong { font-size: 20px; color: #99651d; }
+#autoWash2ModePanel .w2-muted { font-size: 13px; line-height: 1.8; color: var(--text-secondary, #5b6c86); margin: 12px 0; }
 #autoWash2ModePanel .w2-locks, #autoWash2ModePanel .w2-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-#autoWash2ModePanel .w2-lock, #autoWash2ModePanel .w2-target { border: 1px solid #2b3c53; background: #151f2e; border-radius: 9px; padding: 12px; text-align: left; color: #e6edf6; cursor: pointer; }
+#autoWash2ModePanel .w2-lock, #autoWash2ModePanel .w2-target { border: 1px solid var(--border-color, #c5dbf4); background: rgba(255,255,255,.92); border-radius: 9px; padding: 12px; text-align: left; color: var(--text-primary, #1b2c46); cursor: pointer; box-shadow: 0 3px 10px rgba(38,82,152,.06); }
 #autoWash2ModePanel .w2-lock { display: grid; gap: 9px; }
-#autoWash2ModePanel .w2-lock span { font-size: 12px; color: #9babc2; }
+#autoWash2ModePanel .w2-lock span { font-size: 12px; color: var(--text-secondary, #5b6c86); }
 #autoWash2ModePanel .w2-target { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
-#autoWash2ModePanel .w2-target small { font-size: 11px; white-space: nowrap; color: #9babc2; }
-#autoWash2ModePanel .is-selected { background: #2b233c; border-color: #8063ad; color: #dbc7ff; }
+#autoWash2ModePanel .w2-target small { font-size: 11px; white-space: nowrap; color: var(--text-secondary, #5b6c86); }
+#autoWash2ModePanel .is-selected { background: #f2ebfb; border-color: #9270bb; color: #68418f; }
 #autoWash2ModePanel button:disabled { cursor: default; opacity: .65; }
-#autoWash2ModePanel button:focus-visible { outline: 2px solid #68dbc0; outline-offset: 3px; }
-#autoWash2ModePanel .w2-requirements { color: #b7a0eb; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
+#autoWash2ModePanel button:focus-visible { outline: 2px solid #258b75; outline-offset: 3px; }
+#autoWash2ModePanel .w2-requirements { color: #7754a5; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
 #autoWash2ModePanel .w2-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
-#autoWash2ModePanel #w2Status { font-size: 13px; line-height: 1.8; color: #9babc2; }
-#autoWash2ModePanel #w2Status.w2-error { color: #ff9389; }
-#autoWash2ModePanel .w2-route { border: 1px solid #2b3c53; background: #121b28; border-radius: 12px; padding: 16px; margin-top: 14px; }
+#autoWash2ModePanel #w2Status { font-size: 13px; line-height: 1.8; color: var(--text-secondary, #5b6c86); }
+#autoWash2ModePanel #w2Status.w2-error { color: #b93631; }
+#autoWash2ModePanel .w2-route { border: 1px solid var(--border-color, #c5dbf4); background: rgba(255,255,255,.94); border-radius: 12px; padding: 16px; margin-top: 14px; box-shadow: 0 10px 28px rgba(38,82,152,.1); }
 #autoWash2ModePanel .w2-route summary { cursor: pointer; line-height: 1.8; }
-#autoWash2ModePanel .w2-route summary > span { display: inline-block; margin-left: 20px; color: #68dbc0; font-size: 13px; }
-#autoWash2ModePanel .w2-route > p { font-size: 13px; color: #c1cde0; line-height: 1.8; }
+#autoWash2ModePanel .w2-route summary > span { display: inline-block; margin-left: 20px; color: #197a66; font-size: 13px; }
+#autoWash2ModePanel .w2-route > p { font-size: 13px; color: var(--text-secondary, #5b6c86); line-height: 1.8; }
 #autoWash2ModePanel .w2-table { overflow-x: auto; }
 #autoWash2ModePanel table { width: 100%; min-width: 620px; border-collapse: collapse; text-align: left; font-size: 13px; }
-#autoWash2ModePanel th, #autoWash2ModePanel td { padding: 12px; border-bottom: 1px solid #2b3c53; vertical-align: top; }
+#autoWash2ModePanel th, #autoWash2ModePanel td { padding: 12px; border-bottom: 1px solid var(--border-color, #c5dbf4); vertical-align: top; color: var(--text-primary, #1b2c46); }
+#autoWash2ModePanel th { background: #edf5ff; color: #385270; }
 #autoWash2ModePanel td p { margin: 8px 0; line-height: 1.7; }
-#autoWash2ModePanel td small { display: block; margin-top: 8px; color: #b7a0eb; line-height: 1.7; }
-#autoWash2ModePanel .w2-step-detail { color: var(--text-primary, #dce6f3); }
-#autoWash2ModePanel .w2-step-state { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-color, #42536a); }
-#autoWash2ModePanel .w2-step-state > strong { color: #b7a0eb; font-size: 12px; }
+#autoWash2ModePanel td small { display: block; margin-top: 8px; color: #7754a5; line-height: 1.7; }
+#autoWash2ModePanel .w2-step-detail { color: var(--text-primary, #1b2c46); }
+#autoWash2ModePanel .w2-step-state { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-color, #c5dbf4); }
+#autoWash2ModePanel .w2-step-state > strong { color: #7754a5; font-size: 12px; }
 #autoWash2ModePanel .w2-step-state ul { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 8px 0 0; padding: 0; list-style: none; }
 #autoWash2ModePanel .w2-step-state li { display: inline-flex; white-space: nowrap; }
-#autoWash2ModePanel .w2-step-state b { color: var(--text-primary, #e6edf6); font-size: 12px; }
-#autoWash2ModePanel .w2-step-state span { color: var(--text-secondary, #9babc2); font-size: 12px; line-height: 1.6; }
+#autoWash2ModePanel .w2-step-state b { color: var(--text-primary, #1b2c46); font-size: 12px; }
+#autoWash2ModePanel .w2-step-state span { color: var(--text-secondary, #5b6c86); font-size: 12px; line-height: 1.6; }
 @media (max-width: 650px) {
     #autoWash2ModePanel .w2-section { padding: 14px; }
     #autoWash2ModePanel .w2-targets { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -15,6 +15,7 @@
     if ((localDesktop && !testMode)
         || (!localDesktop && location.protocol !== 'https:')
         || !('serviceWorker' in navigator)) return;
+    document.documentElement.classList.add('pwa-mode');
 
     function addLink(rel, href, extra) {
         var link = document.createElement('link');
@@ -33,6 +34,7 @@
         document.head.appendChild(meta);
     }
 
+    addLink('stylesheet', 'pwa-theme.css');
     addLink('manifest', 'manifest.webmanifest');
     addLink('apple-touch-icon', 'assets/iosGuanxing.png');
     addMeta('theme-color', '#142c3b');
@@ -40,6 +42,73 @@
     addMeta('apple-mobile-web-app-capable', 'yes');
     addMeta('apple-mobile-web-app-status-bar-style', 'black-translucent');
     addMeta('apple-mobile-web-app-title', '烟雨观星');
+
+    var themeKey = 'iosGuanxingPwaTheme';
+    var savedTheme = localStorage.getItem(themeKey);
+    document.documentElement.dataset.theme = savedTheme === 'dark' ? 'dark' : 'light';
+    document.documentElement.classList.add('pwa-mode');
+    var themeToggleCount = 0;
+    document.querySelectorAll('.sim-nav').forEach(function (nav) {
+        var guishiLink = Array.from(nav.querySelectorAll('a')).find(function (link) {
+            return /guishi\/index\.html(?:$|\?)/.test(link.getAttribute('href') || '')
+                || link.textContent.indexOf('鬼市千宝阁') >= 0;
+        });
+        var hsHref = location.pathname.indexOf('/guishi/') >= 0
+            ? new URL('?page=hs', location.href).href
+            : new URL('guishi/index.html?page=hs', root).href;
+        if (!nav.querySelector('a[href*="page=hs"]')) {
+            var link = document.createElement('a');
+            link.href = hsHref;
+            link.textContent = '恒山游货郎';
+            link.dataset.pwaHsTab = '1';
+            if (location.search.indexOf('page=hs') >= 0) {
+                link.classList.add('active');
+                link.setAttribute('aria-current', 'page');
+            }
+            if (guishiLink && guishiLink.parentNode === nav) {
+                var separator = document.createElement('span');
+                separator.className = 'nav-sep';
+                separator.textContent = '·';
+                nav.insertBefore(separator, guishiLink.nextSibling);
+                nav.insertBefore(link, separator.nextSibling);
+            } else nav.appendChild(link);
+        }
+        if (location.pathname.indexOf('/guishi/') >= 0
+            && location.search.indexOf('page=hs') >= 0) {
+            var ghostTab = Array.from(nav.children).find(function (item) {
+                return item.classList && item.classList.contains('active')
+                    && item.textContent.indexOf('鬼市千宝阁') >= 0;
+            });
+            if (ghostTab) ghostTab.classList.remove('active');
+        }
+        var toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'pwa-theme-toggle';
+        toggle.textContent = document.documentElement.dataset.theme === 'dark' ? '浅色' : '深色';
+        toggle.setAttribute('aria-label', '切换深浅色主题');
+        toggle.addEventListener('click', function () {
+            var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+            document.documentElement.dataset.theme = next;
+            localStorage.setItem(themeKey, next);
+            toggle.textContent = next === 'dark' ? '浅色' : '深色';
+        });
+        nav.appendChild(toggle);
+        themeToggleCount += 1;
+    });
+    if (!themeToggleCount) {
+        var homeToggle = document.createElement('button');
+        homeToggle.type = 'button';
+        homeToggle.className = 'pwa-theme-toggle pwa-theme-toggle-floating';
+        homeToggle.textContent = document.documentElement.dataset.theme === 'dark' ? '浅色' : '深色';
+        homeToggle.setAttribute('aria-label', '切换深浅色主题');
+        homeToggle.addEventListener('click', function () {
+            var next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+            document.documentElement.dataset.theme = next;
+            localStorage.setItem(themeKey, next);
+            homeToggle.textContent = next === 'dark' ? '浅色' : '深色';
+        });
+        document.body.appendChild(homeToggle);
+    }
 
     function showUpdate(registration) {
         if (document.getElementById('pwaUpdatePrompt')) return;

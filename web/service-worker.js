@@ -9,6 +9,7 @@ const APP_SHELL = [
     './home.css',
     './home.js',
     './pwa.js',
+    './pwa-theme.css',
     './manifest.webmanifest',
     './assets/iosGuanxing.png',
     './shared/version.js',

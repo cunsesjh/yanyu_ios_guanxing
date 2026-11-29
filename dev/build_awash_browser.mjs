@@ -6,6 +6,9 @@ const root = path.resolve(import.meta.dirname, '..');
 const output = path.resolve(
     process.argv[2] || path.join(root, 'web/shared/awash-browser-worker.js')
 );
+const checkpointOutput = path.join(
+    path.dirname(output), 'awash-browser-checkpoint-worker.js'
+);
 const browser = path.join(root, 'awash/browser');
 const aliases = new Map([
     [path.join(root, 'awash/context.js'), path.join(browser, 'context.js')],
@@ -18,9 +21,7 @@ const aliases = new Map([
 ]);
 const shims = path.join(browser, 'node_shims.js');
 
-await build({
-    entryPoints: [path.join(browser, 'worker_entry.js')],
-    outfile: output,
+const common = {
     bundle: true,
     platform: 'browser',
     format: 'iife',
@@ -61,4 +62,13 @@ await build({
             });
         },
     }],
-});
+};
+
+await build(Object.assign({}, common, {
+    entryPoints: [path.join(browser, 'worker_entry.js')],
+    outfile: output,
+}));
+await build(Object.assign({}, common, {
+    entryPoints: [path.join(browser, 'checkpoint_worker_entry.js')],
+    outfile: checkpointOutput,
+}));

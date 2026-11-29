@@ -12,6 +12,10 @@ const {
 const WORKER = path.join(__dirname, 'seed_checkpoint_worker.js');
 let localContext = null;
 
+function createCheckpointWorker() {
+    return new Worker(WORKER);
+}
+
 function routeRank(route) {
     return [
         Number(route && route.pills) || 0,
@@ -132,7 +136,7 @@ class PersistentWorkerPool {
         this.pending = new Map();
         this.sequence = 0;
         for (let index = 0; index < size; index++) {
-            const worker = new Worker(WORKER);
+            const worker = createCheckpointWorker();
             worker.on('message', message => {
                 const pending = this.pending.get(message.id);
                 if (!pending) return;
