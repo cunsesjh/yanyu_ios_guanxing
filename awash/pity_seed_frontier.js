@@ -7,6 +7,8 @@ const { Worker } = require('worker_threads');
 const U = require('./dev/unified_runner');
 const J = require('./jump_seed_search');
 const BoundaryFrontier = require('./pity_boundary_frontier');
+const Sequence = require('./sequence');
+const IntervalSeeder = require('./pity_interval_seeder');
 const { loadAWash } = require('./context');
 const FRONTIER_WORKER = path.join(
     __dirname, 'pity_frontier_worker.js'
@@ -29,11 +31,206 @@ function frontierCacheKey(raw, options) {
         maxJump: Number(o.maxJump) || 0,
         upperBoundPills: Number(o.upperBoundPills) || 0,
         allowLongLock: o.allowLongLock === true,
+        intervalSeeder: o.intervalSeeder === true,
+        intervalPreserveIds: (o.intervalPreserveIds || []).map(Number),
+        intervalRequiredKeepIds: (
+            o.intervalRequiredKeepIds || []
+        ).map(Number),
+        legacyMaxStates: Number(o.legacyMaxStates) || 200,
+        legacyMaxRounds: Number(o.legacyMaxRounds) || 1,
     };
     return crypto.createHash('sha256')
         .update(JSON.stringify(payload))
         .digest('hex');
 }
+
+function buildBoundaryEntry(
+    context, raw, zizhi, stopWash, keepIds
+) {
+    const engine = J.engineFor(context, raw, zizhi);
+    let state = engine.initialState(raw);
+    let pills = 0;
+    let ordinaryCount = 0;
+    let lastOrdinary = 0;
+    const wanted = new Set((keepIds || []).map(Number));
+    for (let wash = 1; wash <= stopWash; wash++) {
+        const positions = state.talents.map(Number)
+            .map((id, position) => wanted.has(id) ? position : -1)
+            .filter(position => position >= 0)
+            .sort((a, b) => a - b);
+        const result = engine.wash(state, positions);
+        state = result.state;
+        pills += Number(result.cost) || 0;
+        for (const event of result.generatedEvents || []) {
+            if (event.fromPity) continue;
+            ordinaryCount += 1;
+            lastOrdinary = Number(event.id);
+        }
+    }
+    return {
+        state,
+        wash: stopWash,
+        pills,
+        ordinaryCount,
+        lastOrdinary,
+        actions: [],
+        keepIds: Array.from(wanted),
+        naturalPurpleId: lastOrdinary,
+        zizhi,
+    };
+}
+
+function discoverIntervalPitySeeds(raw, options) {
+    const o = options || {};
+    const context = o.context || loadAWash();
+    const zizhiList = Array.isArray(o.zizhiList)
+        ? o.zizhiList.map(Number) : [153, 154];
+    const targetIds = Array.from(new Set(
+        (o.targetIds || []).map(Number)
+    ));
+    const merged = new Map();
+    const byZizhi = [];
+    let complete = true;
+    const startedAt = Date.now();
+    for (const zizhi of zizhiList) {
+        const rawForZi = Object.assign({}, raw, { zizhi });
+        const sequence = Sequence.readSequence(rawForZi, {
+            context,
+            zi: zizhi,
+            count: Math.max(40, Number(o.count) || 0),
+        });
+        const first = sequence.seq[0];
+        if (!first) {
+            complete = false;
+            byZizhi.push({
+                zizhi,
+                entries: 0,
+                seeds: 0,
+                error: 'no-purple-sequence',
+            });
+            continue;
+        }
+        const firstPityIndex = sequence.seq.findIndex(
+            item => item.fromPity
+        );
+        const boundaryPurple = firstPityIndex > 0
+            ? sequence.seq[firstPityIndex - 1] : null;
+        const boundaryWash = boundaryPurple
+            && Number(boundaryPurple.wash)
+                < Number(sequence.seq[firstPityIndex].wash)
+            ? Number(boundaryPurple.wash) : 0;
+        const explicitKeepIds = Array.from(new Set(
+            (o.initialHeldIds || []).map(Number).concat(
+                (o.intervalPreserveIds || []).map(Number)
+            )
+        ));
+        const keepChoices = [
+            explicitKeepIds,
+            targetIds.concat(explicitKeepIds),
+        ];
+        const entries = [];
+        const entryKeys = new Set();
+        for (const keepIds of keepChoices) {
+            const entry = buildBoundaryEntry(
+                context,
+                rawForZi,
+                zizhi,
+                boundaryWash,
+                keepIds
+            );
+            const key = [
+                Number(entry.state.bornSeed) || 0,
+                Number(entry.state.luckSeed) || 0,
+                Number(entry.state.bornRC) || 0,
+                Number(entry.state.talLucky) || 0,
+                (entry.state.talents || []).map(Number).join(','),
+                entry.wash,
+                entry.pills,
+            ].join('|');
+            if (entryKeys.has(key)) continue;
+            entryKeys.add(key);
+            entries.push(entry);
+        }
+        let seedCount = 0;
+        for (const entry of entries) {
+            const preserveIds = Array.isArray(o.intervalPreserveIds)
+                && o.intervalPreserveIds.length
+                ? o.intervalPreserveIds.map(Number)
+                : targetIds.filter(id =>
+                    entry.state.talents.includes(id)
+                );
+            const requiredKeepIds = Array.isArray(
+                o.intervalRequiredKeepIds
+            ) && o.intervalRequiredKeepIds.length
+                ? o.intervalRequiredKeepIds.map(Number)
+                : [];
+            const interval = IntervalSeeder.enumeratePityIntervalSeeds(
+                rawForZi,
+                entry,
+                Object.assign({}, o, {
+                    context,
+                    preserveIds,
+                    requiredKeepIds,
+                    conflictIds: Array.isArray(o.intervalConflictIds)
+                        ? o.intervalConflictIds.map(Number)
+                        : [],
+                    maxStates: Number(o.maxStates) || 500000,
+                    maxWashes: Number(o.maxWashes) || 6000,
+                    maxJump: Number(o.maxJump) || 600,
+                    useTape: true,
+                    allowLongLock: true,
+                    chainLimit: Number(o.chainLimit) || 15,
+                })
+            );
+            complete = complete && interval.complete !== false;
+            for (const seed of interval.seeds) {
+                seedCount += 1;
+                seed.boundaryWash = Number(entry.wash) || 0;
+                seed.preludeKeepIds = (entry.keepIds || []).slice();
+                const key = [
+                    zizhi,
+                    Number(seed.seed),
+                    Number(seed.firstPityId),
+                    Number(seed.preludeWashes),
+                    seed.landingKey || '',
+                ].join('|');
+                const previous = merged.get(key);
+                if (!previous
+                    || Number(seed.preludePills)
+                        < Number(previous.preludePills)) {
+                    merged.set(key, seed);
+                }
+            }
+        }
+        byZizhi.push({
+            zizhi,
+            slots: sequence.slots,
+            boundaryWash,
+            firstPurple: {
+                id: Number(first.id),
+                wash: Number(first.wash),
+                fromPity: !!first.fromPity,
+            },
+            entries: entries.length,
+            seeds: seedCount,
+        });
+    }
+    const seeds = Array.from(merged.values());
+    return {
+        ok: seeds.length > 0,
+        seeds,
+        chains: [],
+        truncated: !complete,
+        complete,
+        metrics: {
+            searchMode: 'pity-interval-seeder',
+            elapsedMs: Date.now() - startedAt,
+            distinctSeeds: seeds.length,
+            byZizhi,
+        },
+    };
+}
+
 
 function expandTargetPinBranches(targetEvents, targetOrder, targetIds) {
     const required = new Set((targetIds || []).map(Number));
@@ -281,6 +478,12 @@ function materializePityRoot(
     const pins = Array.from(new Set(
         (candidate.keptTargetIds || []).map(Number)
     )).filter(id => (targets || []).map(Number).includes(id));
+    const boundaryWash = Math.max(
+        0, Number(candidate.boundaryWash) || 0
+    );
+    const preludeKeepIds = Array.from(new Set(
+        (candidate.preludeKeepIds || []).map(Number)
+    ));
     const steps = [];
     let pills = 0;
     const washLimit = Math.max(
@@ -292,9 +495,14 @@ function materializePityRoot(
     );
     for (let wash = 1; wash <= washLimit; wash++) {
         const action = actions.get(wash);
-        const keepIds = pins.filter(id =>
+        let keepIds = pins.filter(id =>
             state.talents.includes(id)
         );
+        if (wash <= boundaryWash) {
+            keepIds = keepIds.concat(preludeKeepIds.filter(id =>
+                state.talents.includes(id)
+            ));
+        }
         if (action) {
             let position = action.id == null
                 ? -1 : state.talents.indexOf(Number(action.id));
@@ -303,6 +511,15 @@ function materializePityRoot(
             }
             if (position >= 0 && position < state.talents.length) {
                 keepIds.push(Number(state.talents[position]));
+            }
+            for (const value of action.positions || []) {
+                const index = Number(value);
+                if (index >= 0 && index < state.talents.length) {
+                    keepIds.push(Number(state.talents[index]));
+                }
+            }
+            for (const id of action.lockIds || []) {
+                keepIds.push(Number(id));
             }
         }
         const lockIds = Array.from(new Set(keepIds));
@@ -328,7 +545,9 @@ function materializePityRoot(
             `保底根种子不一致: ${seed} != ${candidate.seed}`
         );
     }
-    if (pills !== Number(candidate.pills)) {
+    if (!candidate.prefixMinimized
+        && Number.isFinite(Number(candidate.pills))
+        && pills !== Number(candidate.pills)) {
         throw new Error(
             `保底根丹耗不一致: ${pills} != ${candidate.pills}`
         );
@@ -653,6 +872,34 @@ function discoverPitySeedFrontier(raw, options) {
         throw new Error('种子前沿要求 luck_seed_inited=false');
     }
     const context = o.context || loadAWash();
+    if (o.intervalSeeder === true) {
+        let intervalError = null;
+        try {
+            const interval = discoverIntervalPitySeeds(
+                raw, Object.assign({}, o, { context })
+            );
+            if (interval.ok && interval.seeds.length) {
+                return interval;
+            }
+        } catch (error) {
+            intervalError = String(error && error.message || error);
+        }
+        const fallback = discoverPitySeedFrontier(
+            raw,
+            Object.assign({}, o, {
+                context,
+                intervalSeeder: false,
+                boundaryLanding: true,
+                maxStates: Number(o.legacyMaxStates) || 200,
+                maxRounds: Number(o.legacyMaxRounds) || 1,
+            })
+        );
+        fallback.metrics = Object.assign({}, fallback.metrics, {
+            intervalFallback: true,
+            intervalError,
+        });
+        return fallback;
+    }
     if (o.boundaryLanding === true) {
         const boundary = BoundaryFrontier.discoverBoundaryLandings(
             raw,
@@ -1128,6 +1375,7 @@ if (require.main === module) {
 module.exports = {
     discoverPitySeedFrontier,
     discoverPitySeedFrontierAsync,
+    discoverIntervalPitySeeds,
     mergeCoverageFirst,
     expandTargetPinBranches,
     materializePityRoot,

@@ -97,6 +97,11 @@ function runJumpToFirstPity(context, raw, zizhi, jumps, options) {
     const slots = Number(
         context.ZZ_DATA[String(zizhi)].num_talent
     );
+    const threshold = Number(engine.dlcMode
+        ? 300
+        : (engine.pity != null
+            ? engine.pity
+            : engine.ruleFor(zizhi).pity));
     const maxWashes = Math.max(
         1, Number(o.maxWashes) || 6000
     );
@@ -388,6 +393,11 @@ function enumerateLongLockSeeds(raw, options) {
         context.ZZ_DATA[String(zizhi)].num_talent
     );
     const engine = engineFor(context, raw, zizhi);
+    const threshold = Number(engine.dlcMode
+        ? 300
+        : (engine.pity != null
+            ? engine.pity
+            : engine.ruleFor(zizhi).pity));
     const maxWashes = Math.max(
         1, Number(o.maxWashes) || 6000
     );
@@ -397,6 +407,17 @@ function enumerateLongLockSeeds(raw, options) {
     const maxJump = Math.max(
         slots, Number(o.maxJump) || slots * 60
     );
+    const maxPills = Number(o.maxPills) > 0
+        ? Number(o.maxPills) : Infinity;
+    const useTape = o.useTape === true;
+    const stopAtFirstNaturalPurple =
+        o.stopAtFirstNaturalPurple === true;
+    const allowAnyShortLock = o.allowAnyShortLock === true;
+    const allowBoundaryShortLock =
+        o.allowBoundaryShortLock === true;
+    const boundaryLockWindow = Math.max(
+        1, Number(o.boundaryLockWindow) || 6
+    );
     const chainLimit = Math.max(
         1, Math.min(64, Math.trunc(Number(o.chainLimit) || 15))
     );
@@ -404,6 +425,8 @@ function enumerateLongLockSeeds(raw, options) {
         ? o.chainCache : new Map();
     const byLanding = new Map();
     const bestByState = new Map();
+    const entries = [];
+    const entryKeys = new Set();
     const startedAt = Date.now();
     const metrics = {
         expanded: 0,
@@ -415,6 +438,10 @@ function enumerateLongLockSeeds(raw, options) {
         elapsedMs: 0,
         chainBuilds: 0,
         chainCacheHits: 0,
+        entryStates: 0,
+        anyShortLocks: 0,
+        boundaryShortLocks: 0,
+        pillPruned: 0,
     };
     const stateKey = (state, activeId) => [
         state.zizhi,
@@ -436,9 +463,13 @@ function enumerateLongLockSeeds(raw, options) {
         (o.initialHeldIds || []).map(Number)
     )).filter(id => id > 0);
     const initialHeldId = initialHeldIds[0] || 0;
-    let initial = engine.initialState(
-        Object.assign({}, raw, { zizhi })
-    );
+    let initial = o.entryState
+        ? Object.assign({}, o.entryState, {
+            talents: (o.entryState.talents || []).slice(),
+        })
+        : engine.initialState(
+            Object.assign({}, raw, { zizhi })
+        );
     if (initialHeldId
         && initial.talents.includes(initialHeldId)) {
         initial = Object.assign({}, initial, {
@@ -448,10 +479,165 @@ function enumerateLongLockSeeds(raw, options) {
             ),
         });
     }
+    const tape = [{
+        bornSeed: Number(initial.bornSeed),
+        bornRC: Number(initial.bornRC),
+    }];
+    const tapeRows = [];
+    const tapeIndex = new Map([[
+        tape[0].bornSeed + '|' + tape[0].bornRC,
+        0,
+    ]]);
+    const ensureTape = index => {
+        while (tapeRows.length <= index) {
+            const previous = tape[tapeRows.length];
+            const [id, nextSeed] = engine.draw(
+                previous.bornSeed, false, previous.bornRC
+            );
+            tapeRows.push({
+                id: Number(id),
+                quality: engine.quality(id),
+                allowed: engine.isAllowedAt(id, zizhi),
+            });
+            tape.push({
+                bornSeed: Number(nextSeed),
+                bornRC: previous.bornRC + 1,
+            });
+            const next = tape[tape.length - 1];
+            tapeIndex.set(
+                next.bornSeed + '|' + next.bornRC,
+                tape.length - 1
+            );
+        }
+    };
+    const tapeCursor = state => {
+        const key = Number(state.bornSeed) + '|'
+            + Number(state.bornRC);
+        while (!tapeIndex.has(key)) {
+            ensureTape(tapeRows.length);
+        }
+        return tapeIndex.get(key);
+    };
+    const tapeWash = (state, positions) => {
+        const kept = [...new Set(
+            (positions || []).map(Number)
+        )].sort((a, b) => a - b).map(index =>
+            state.talents[index]
+        );
+        const talents = kept.slice();
+        let cursor = tapeCursor(state);
+        let born = tape[cursor].bornSeed;
+        let luck = state.luckSeed;
+        let luckyBefore = state.talLucky;
+        let pityActive = luckyBefore >= threshold;
+        let newPurple = false;
+        let pityPurpleId = null;
+        let draws = 0;
+        const generatedEvents = [];
+        const need = slots - kept.length;
+        const dynamicEligibility = Number(
+            engine.source && engine.source.roleId
+        ) === 1 && typeof engine.allowedForState === 'function';
+        const allowedForCurrentField = candidate => {
+            if (!dynamicEligibility) {
+                return engine.isAllowedAt(candidate, zizhi);
+            }
+            const currentState = Object.assign({}, state, {
+                zizhi,
+                talents: talents.slice(),
+            });
+            const allowedNow = engine.allowedForState(
+                currentState, zizhi
+            );
+            return allowedNow && typeof allowedNow.has === 'function'
+                ? allowedNow.has(Number(candidate))
+                : Array.isArray(allowedNow)
+                    && allowedNow.map(Number).includes(Number(candidate));
+        };
+        while (talents.length < slots) {
+            let candidate;
+            let quality;
+            let allowed;
+            let fromPity = false;
+            if (pityActive) {
+                if (luck == null) luck = born;
+                [candidate, luck] = engine.draw(luck, true);
+                quality = engine.quality(candidate);
+                allowed = allowedForCurrentField(candidate);
+                fromPity = true;
+            } else {
+                const row = tapeRows[cursor]
+                    || (ensureTape(cursor), tapeRows[cursor]);
+                candidate = row.id;
+                quality = row.quality;
+                allowed = dynamicEligibility
+                    ? allowedForCurrentField(candidate)
+                    : row.allowed;
+                cursor += 1;
+                born = tape[cursor].bornSeed;
+            }
+            draws += 1;
+            if (!allowed || talents.includes(candidate)) continue;
+            if (quality === 4 && newPurple) continue;
+            talents.push(Number(candidate));
+            generatedEvents.push({
+                id: Number(candidate),
+                fromPity,
+                luckSeed: fromPity ? luck : null,
+            });
+            if (quality === 4) {
+                if (fromPity && pityPurpleId == null) {
+                    pityPurpleId = Number(candidate);
+                }
+                newPurple = true;
+                pityActive = false;
+            }
+        }
+        return {
+            state: {
+                bornSeed: Number(born),
+                luckSeed: luck,
+                bornRC: Number(tape[cursor].bornRC),
+                talLucky: newPurple ? 0 : luckyBefore + need,
+                zizhi,
+                talents,
+            },
+            cost: kept.length
+                ? engine.eat + 2 * kept.length - 1
+                : engine.eat,
+            draws,
+            keepIds: kept,
+            pityPurpleId,
+            generatedEvents,
+        };
+    };
+    const washState = useTape
+        ? tapeWash
+        : (state, positions) => engine.wash(state, positions);
+    const startWash = Math.max(
+        0, Number(o.entryWash) || 0
+    );
+    const startPills = Math.max(
+        0, Number(o.entryPills) || 0
+    );
+    const startOrdinaryCount = Math.max(
+        0, Number(o.entryOrdinaryCount) || 0
+    );
+    const startLastOrdinary = Number(
+        o.entryLastOrdinaryId
+    ) || 0;
+    const alwaysKeepIds = Array.from(new Set(
+        (o.alwaysKeepIds || []).map(Number)
+    )).filter(id => id > 0);
+    const prefixActions = Array.isArray(o.entryActions)
+        ? o.entryActions.map(action => Object.assign({}, action))
+        : [];
     let frontier = [{
         state: initial,
-        wash: 0,
-        pills: 0,
+        wash: startWash,
+        pills: startPills,
+        ordinaryCount: startOrdinaryCount,
+        lastOrdinary: startLastOrdinary,
         jumps: 0,
         repeated: 0,
         activeId: initialHeldId,
@@ -460,8 +646,17 @@ function enumerateLongLockSeeds(raw, options) {
     }];
     remember(frontier[0]);
 
+    const keepPositions = state => alwaysKeepIds
+        .map(id => state.talents.indexOf(id))
+        .filter(position => position >= 0)
+        .slice(0, Math.max(0, slots - 1));
+    const withKept = (state, positions) => Array.from(new Set(
+        keepPositions(state).concat(positions || [])
+    )).sort((a, b) => a - b)
+        .slice(0, Math.max(0, slots - 1));
+
     const scan = state => {
-        const measured = engine.wash(state, []);
+        const measured = washState(state, keepPositions(state));
         const next = measured.state.talents.slice(
             0, Math.max(0, slots - 1)
         );
@@ -503,13 +698,7 @@ function enumerateLongLockSeeds(raw, options) {
         metrics.chainBuilds += 1;
         return chain.slice();
     };
-    const record = (node, result) => {
-        if (result.pityPurpleId == null) return;
-        const key = [
-            Number(result.pityPurpleId),
-            node.wash,
-            Number(node.state.luckSeed),
-        ].join('|');
+    const actionsForNode = node => {
         const actions = [];
         let cursor = node;
         while (cursor && cursor.parent) {
@@ -519,6 +708,48 @@ function enumerateLongLockSeeds(raw, options) {
             cursor = cursor.parent;
         }
         actions.reverse();
+        return prefixActions.concat(actions);
+    };
+    const captureNaturalEntry = (node, result) => {
+        if (!stopAtFirstNaturalPurple) return false;
+        const event = (result.generatedEvents || []).find(item =>
+            !item.fromPity
+            && engine.quality(Number(item.id)) === 4
+        );
+        if (!event) return false;
+        const actions = actionsForNode(node);
+        const key = [
+            stateKey(node.state, 0),
+            node.wash,
+            actions.length,
+        ].join('|');
+        if (!entryKeys.has(key)) {
+            entryKeys.add(key);
+            entries.push({
+                state: Object.assign({}, node.state, {
+                    talents: node.state.talents.slice(),
+                }),
+                wash: node.wash,
+                pills: node.pills,
+                ordinaryCount: Number(node.ordinaryCount) || 0,
+                lastOrdinary: Number(node.lastOrdinary) || 0,
+                actions,
+                naturalPurpleId: Number(event.id),
+                zizhi,
+            });
+        }
+        metrics.entryStates = entries.length;
+        return true;
+    };
+    const record = (node, result) => {
+        if (Number(node.pills) > maxPills) return;
+        if (result.pityPurpleId == null) return;
+        const key = [
+            Number(result.pityPurpleId),
+            node.wash,
+            Number(node.state.luckSeed),
+        ].join('|');
+        const fullActions = actionsForNode(node);
         const previous = byLanding.get(key);
         const item = {
             zizhi,
@@ -526,9 +757,18 @@ function enumerateLongLockSeeds(raw, options) {
             firstPityId: Number(result.pityPurpleId),
             preludeWashes: node.wash,
             preludePills: node.pills,
+            ordinaryCount: Number(node.ordinaryCount) || 0,
+            lastOrdinary: (() => {
+                let id = Number(node.lastOrdinary) || 0;
+                for (const event of result.generatedEvents || []) {
+                    if (event.fromPity) break;
+                    id = Number(event.id);
+                }
+                return id;
+            })(),
             state: node.state,
-            actions,
-            jumpsUsed: actions.filter(action =>
+            actions: fullActions,
+            jumpsUsed: fullActions.filter(action =>
                 !action.longLock
             ).map(action => Object.assign({}, action)),
             jumpsTo: [node.jumps],
@@ -546,6 +786,10 @@ function enumerateLongLockSeeds(raw, options) {
         const next = [];
         for (const node of frontier) {
             if (node.wash >= maxWashes) continue;
+            if (node.pills >= maxPills) {
+                metrics.pillPruned += 1;
+                continue;
+            }
             metrics.expanded += 1;
             const measured = scan(node.state);
             const activePosition = node.activeId
@@ -555,50 +799,86 @@ function enumerateLongLockSeeds(raw, options) {
                 ? measured.candidates.find(item =>
                     item.id === Number(node.activeId)) : null;
             const issue = (result, candidate, repeated, lockId) => {
+                const ordinaryDelta = (result.generatedEvents || [])
+                    .filter(event => !event.fromPity).length;
+                const nonPityEvents = (result.generatedEvents || [])
+                    .filter(event => !event.fromPity);
+                const forcedIds = alwaysKeepIds.filter(id =>
+                    node.state.talents.includes(id)
+                );
+                const actionIds = Array.from(new Set(
+                    forcedIds.concat(
+                        candidate
+                            ? [Number(candidate.id)]
+                            : (lockId ? [Number(lockId)] : [])
+                    )
+                ));
                 const child = {
                     state: result.state,
                     wash: node.wash + 1,
                     pills: node.pills
                         + (Number(result.cost) || 0),
+                    ordinaryCount: (Number(node.ordinaryCount) || 0)
+                        + ordinaryDelta,
+                    lastOrdinary: nonPityEvents.length
+                        ? Number(nonPityEvents[
+                            nonPityEvents.length - 1
+                        ].id)
+                        : Number(node.lastOrdinary) || 0,
                     jumps: node.jumps + (candidate ? 1 : 0),
                     repeated: node.repeated + (repeated ? 1 : 0),
                     activeId: candidate
                         ? Number(candidate.id)
                         : Number(lockId) || 0,
                     parent: node,
-                    action: candidate
-                        ? {
-                            wash: node.wash + 1,
-                            id: Number(candidate.id),
-                            repeated: !!repeated,
-                        }
-                        : lockId
+                    action: actionIds.length
+                        ? (candidate
                             ? {
                                 wash: node.wash + 1,
-                                id: Number(lockId),
-                                longLock: true,
+                                id: Number(candidate.id),
+                                repeated: !!repeated,
+                                lockIds: actionIds,
                             }
-                            : null,
+                            : lockId
+                                ? {
+                                    wash: node.wash + 1,
+                                    id: Number(lockId),
+                                    longLock: true,
+                                    lockIds: actionIds,
+                                }
+                                : {
+                                    wash: node.wash + 1,
+                                    type: 'keep',
+                                    lockIds: actionIds,
+                                })
+                        : null,
                 };
+                if (child.pills > maxPills) {
+                    metrics.pillPruned += 1;
+                    return;
+                }
                 metrics.generated += 1;
-                if (result.pityPurpleId == null
+                const captured = captureNaturalEntry(child, result);
+                if (!captured && result.pityPurpleId == null
                     && child.jumps <= maxJump
                     && remember(child)) {
                     next.push(child);
                 }
-                record(child, result);
+                if (!captured) record(child, result);
             };
 
             if (activeCandidate) {
-                const repeated = engine.wash(
-                    node.state, [activeCandidate.position]
+                const repeated = washState(
+                    node.state,
+                    withKept(node.state, [activeCandidate.position])
                 );
                 metrics.repeatedJumps += 1;
                 issue(repeated, activeCandidate, true, 0);
             }
             if (node.activeId && activePosition >= 0) {
-                const locked = engine.wash(
-                    node.state, [activePosition]
+                const locked = washState(
+                    node.state,
+                    withKept(node.state, [activePosition])
                 );
                 metrics.longLockWashes += 1;
                 issue(locked, null, false, node.activeId);
@@ -619,19 +899,90 @@ function enumerateLongLockSeeds(raw, options) {
                     wash: node.wash + 1,
                     pills: node.pills
                         + (Number(unlocked.measured.cost) || 0),
+                    ordinaryCount: (Number(node.ordinaryCount) || 0)
+                        + (unlocked.measured.generatedEvents || [])
+                            .filter(event => !event.fromPity).length,
+                    lastOrdinary: (() => {
+                        const events = (unlocked.measured.generatedEvents
+                            || []).filter(event => !event.fromPity);
+                        return events.length
+                            ? Number(events[events.length - 1].id)
+                            : Number(node.lastOrdinary) || 0;
+                    })(),
                     jumps: node.jumps,
                     repeated: node.repeated,
                     activeId: 0,
                     parent: node,
-                    action: null,
+                    action: alwaysKeepIds.some(id =>
+                        node.state.talents.includes(id)
+                    ) ? {
+                        wash: node.wash + 1,
+                        type: 'keep',
+                        lockIds: alwaysKeepIds.filter(id =>
+                            node.state.talents.includes(id)
+                        ),
+                    } : null,
                 };
-                record(normal, unlocked.measured);
+                if (!captureNaturalEntry(
+                    normal, unlocked.measured
+                )) {
+                    record(normal, unlocked.measured);
+                }
             }
             for (const candidate of unlocked.candidates) {
-                const jumped = engine.wash(
-                    node.state, [candidate.position]
+                const jumped = washState(
+                    node.state,
+                    withKept(node.state, [candidate.position])
                 );
                 issue(jumped, candidate, false, 0);
+            }
+            if (allowAnyShortLock) {
+                const repeatedIds = new Set(
+                    unlocked.candidates.map(item => Number(item.id))
+                );
+                for (let position = 0;
+                    position < node.state.talents.length;
+                    position++) {
+                    const id = Number(node.state.talents[position]);
+                    if (!(id > 0)
+                        || repeatedIds.has(id)
+                        || engine.quality(id) >= 4
+                        || engine.isShenmai(id)) continue;
+                    const result = washState(
+                        node.state,
+                        withKept(node.state, [position])
+                    );
+                    metrics.anyShortLocks += 1;
+                    issue(result, {
+                        id,
+                        position,
+                    }, false, 0);
+                }
+            }
+            if (allowBoundaryShortLock && !allowAnyShortLock
+                && node.state.talLucky
+                    >= threshold - boundaryLockWindow) {
+                const repeatedIds = new Set(
+                    unlocked.candidates.map(item => Number(item.id))
+                );
+                for (let position = 0;
+                    position < node.state.talents.length;
+                    position++) {
+                    const id = Number(node.state.talents[position]);
+                    if (!(id > 0)
+                        || repeatedIds.has(id)
+                        || engine.quality(id) >= 4
+                        || engine.isShenmai(id)) continue;
+                    const result = washState(
+                        node.state,
+                        withKept(node.state, [position])
+                    );
+                    metrics.boundaryShortLocks += 1;
+                    issue(result, {
+                        id,
+                        position,
+                    }, false, 0);
+                }
             }
         }
         frontier = next;
@@ -658,6 +1009,8 @@ function enumerateLongLockSeeds(raw, options) {
         zizhi,
         slots,
         maxJump,
+        complete: !metrics.truncated,
+        entries,
         maxUsefulJump: seeds.reduce(
             (value, seed) => Math.max(value, seed.actualJumps),
             -1

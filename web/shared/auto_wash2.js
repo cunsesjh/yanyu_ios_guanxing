@@ -227,7 +227,10 @@
                         pityQuality: true, seedQuality: true, stopOnFirstRoute: true,
                         incumbentMaxRuntimeMs: 120000,
                         infiniteOptions: {nMax: 100, count: 30},
-                        frontierOptions: {boundaryLanding: true, maxStates: 200, maxRounds: 1},
+                        frontierOptions: {intervalSeeder: true, boundaryLanding: false,
+                            maxStates: 300000, maxRounds: 0, maxWashes: 700,
+                            maxJump: 600, allowLongLock: true, chainLimit: 15,
+                            legacyMaxStates: 200, legacyMaxRounds: 1},
                         // Leave headroom for AWASH to serialize a best route
                         // before the desktop subprocess hard timeout (15 min).
                         limits: {maxRuntimeMs: 600000, maxExpandedNodes: 500000,

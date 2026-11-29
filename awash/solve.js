@@ -76,8 +76,16 @@ function productionPityFrontierOptions(
 ) {
     const frontierOptions = options || {};
     return Object.assign({
-        boundaryLanding: true,
-        maxStates: 200,
+        intervalSeeder: true,
+        boundaryLanding: false,
+        maxStates: 300000,
+        maxRounds: 0,
+        maxWashes: 700,
+        maxJump: 600,
+        allowLongLock: true,
+        chainLimit: 15,
+        legacyMaxStates: 200,
+        legacyMaxRounds: 1,
     }, frontierOptions, {
         context,
         targetIds: targets,
