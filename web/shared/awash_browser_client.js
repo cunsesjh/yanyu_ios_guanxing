@@ -6,10 +6,13 @@
     var sequence = 0;
 
     function supported() {
+        var local = location.hostname === '127.0.0.1'
+            || location.hostname === 'localhost';
+        var localTest = local
+            && (new URLSearchParams(location.search).has('pwa-test')
+                || sessionStorage.getItem('iosGuanxingPwaTest') === '1');
         return !!base && typeof Worker === 'function'
-            && location.protocol === 'https:'
-            && location.hostname !== '127.0.0.1'
-            && location.hostname !== 'localhost';
+            && (localTest || (!local && location.protocol === 'https:'));
     }
 
     function search(request, options) {

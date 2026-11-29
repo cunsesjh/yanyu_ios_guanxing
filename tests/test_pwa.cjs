@@ -31,6 +31,7 @@ for (const page of pages) {
 
 const bootstrap = fs.readFileSync(path.join(web, 'pwa.js'), 'utf8');
 assert.match(bootstrap, /location\.hostname === '127\.0\.0\.1'/);
+assert.match(bootstrap, /pwa-test/);
 assert.match(bootstrap, /serviceWorker\.register/);
 assert.match(bootstrap, /manifest\.webmanifest/);
 
@@ -52,6 +53,10 @@ assert.match(autoWash, /AWashBrowserClient\.supported\(\)/);
 assert.match(autoWash, /AWashBrowserClient\.search/);
 assert.match(autoWash, /api\/awash\/search/,
     'the desktop Node API path must remain available');
+const browserClient = fs.readFileSync(
+    path.join(web, 'shared/awash_browser_client.js'), 'utf8'
+);
+assert.match(browserClient, /pwa-test/);
 const browserWorker = fs.readFileSync(
     path.join(root, 'awash/browser/worker_entry.js'), 'utf8'
 );
@@ -66,5 +71,12 @@ assert.match(workflow, /assets\/iosGuanxing\.png/);
 assert.match(workflow, /node dev\/build_awash_browser\.mjs/);
 assert.match(workflow, /awash\/\*\*/);
 assert.match(workflow, /GITHUB_SHA/);
+assert.doesNotMatch(workflow, /codex\/release-v3\.1\.0/,
+    'the private test branch must not attempt a Pages deployment');
+
+const packageJson = JSON.parse(fs.readFileSync(
+    path.join(root, 'package.json'), 'utf8'
+));
+assert.equal(packageJson.scripts['serve:pwa'], 'node dev/serve_pwa.mjs');
 
 console.log('PWA manifest, bootstrap, cache and deployment tests passed');

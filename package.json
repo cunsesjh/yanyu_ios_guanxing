@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build:awash-browser": "node dev/build_awash_browser.mjs",
+    "serve:pwa": "node dev/serve_pwa.mjs",
     "test:pwa": "node tests/test_pwa.cjs"
   },
   "devDependencies": {

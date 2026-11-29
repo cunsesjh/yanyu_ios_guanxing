@@ -6,7 +6,14 @@
     var root = new URL('./', script.src);
     var localDesktop = location.hostname === '127.0.0.1'
         || location.hostname === 'localhost';
-    if (localDesktop || location.protocol !== 'https:'
+    var testMode = false;
+    if (localDesktop) {
+        testMode = new URLSearchParams(location.search).has('pwa-test')
+            || sessionStorage.getItem('iosGuanxingPwaTest') === '1';
+        if (testMode) sessionStorage.setItem('iosGuanxingPwaTest', '1');
+    }
+    if ((localDesktop && !testMode)
+        || (!localDesktop && location.protocol !== 'https:')
         || !('serviceWorker' in navigator)) return;
 
     function addLink(rel, href, extra) {
