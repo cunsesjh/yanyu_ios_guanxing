@@ -21,13 +21,13 @@
                     <h2 id="archiveImportTitle">导入网页存档</h2>
                     <span class="status-badge" id="homeSaveStatus">未导入</span>
                 </div>
-                <p>选择程序 <code>snapshots</code> 文件夹内的 <code>dat.json</code>，数据仅保存在当前浏览器。HAR 需先由桌面版转换为 JSON。</p>
+                <p>选择 <code>dat.json</code> 或抓包导出的 <code>.har</code>。HAR 在浏览器本地离线解析，文件不会上传；若只能提取部分数据，会提示功能限制。</p>
                 <p class="archive-import-role">当前角色：<strong id="homeMainRole">—</strong></p>
             </div>
             <div class="archive-import-actions">
                 <label class="btn btn-primary archive-import-button">
-                    <span class="import-txt">选择 dat.json</span>
-                    <input id="saveFileInput" type="file" accept=".json,application/json" hidden>
+                    <span class="import-txt">选择 JSON / HAR</span>
+                    <input id="saveFileInput" type="file" accept=".json,.har,application/json" hidden>
                 </label>
                 <p id="homeImportMessage" class="home-message" role="status" aria-live="polite"></p>
             </div>

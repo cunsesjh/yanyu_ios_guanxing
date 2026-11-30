@@ -1,5 +1,5 @@
 /* ============================================================================
- * 存档导入 —— 只支持明文 JSON（一键导出工具生成的 .json）。
+ * 存档导入 —— 明文 JSON 与浏览器本地离线 HAR。
  *
  * ！旧的官方 v1.8 / v1.8.3 / v1.9 / v2.0 / v2.1 / v3.0 / v3.1 解析逻辑，
  *   以及配套的授权码联网校验（/api/license）已全部移除。
@@ -47,12 +47,41 @@ function readPlainJsonBytes(bytes, fileName) {
 }
 
 /* ---------- 统一入口 ---------- */
+var harWorkerUrl = typeof document !== 'undefined' && document.currentScript
+    ? new URL('./har_decode_worker.js', document.currentScript.src).href : '';
+
+function readHarBytes(bytes) {
+    return new Promise(function (resolve, reject) {
+        if (!harWorkerUrl || typeof Worker === 'undefined') {
+            reject(new Error('当前浏览器不支持离线 HAR 解析，请升级浏览器或导入 JSON'));
+            return;
+        }
+        var worker;
+        try { worker = new Worker(harWorkerUrl); }
+        catch (error) { reject(new Error('无法启动 HAR 解析器，请刷新网页后重试')); return; }
+        var timer = setTimeout(function () {
+            worker.terminate(); reject(new Error('HAR 解析超时，请缩短抓包时间或使用桌面版转换为 JSON'));
+        }, 120000);
+        function finish() { clearTimeout(timer); worker.terminate(); }
+        worker.onmessage = function (event) {
+            finish();
+            if (event.data.error) reject(new Error(event.data.error));
+            else resolve(event.data.result);
+        };
+        worker.onerror = function () { finish(); reject(new Error('HAR 解析器加载失败，请刷新页面后重试')); };
+        worker.postMessage(bytes);
+    });
+}
 
 /**
  * 读取明文 JSON 存档。
  */
 async function decryptSaveBytes(bytes, fileName) {
     const name = String(fileName || '');
+    if (/\.har$/i.test(name)) {
+        if (bytes.length > 128 * 1024 * 1024) throw new Error('HAR 文件超过 128 MB，请缩短抓包时间后重新导出');
+        return readHarBytes(bytes);
+    }
     try {
         return readPlainJsonBytes(bytes, name);
     } catch (e) {
@@ -64,6 +93,9 @@ async function decryptSaveBytes(bytes, fileName) {
 /** 各页面「导入存档」统一调用（首页 / 装备页 / 角色页 / 模拟器页都在用）。 */
 async function decryptSaveFile(file) {
     if (!file) throw new Error('SAVE_FILE_UNSUPPORTED');
+    if (/\.har$/i.test(file.name || '') && file.size > 128 * 1024 * 1024) {
+        throw new Error('HAR 文件超过 128 MB，请缩短抓包时间后重新导出');
+    }
     let bytes;
     try {
         bytes = new Uint8Array(await file.arrayBuffer());
