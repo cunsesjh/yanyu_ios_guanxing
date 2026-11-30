@@ -2,6 +2,7 @@
 'use strict';
 
 const { loadAWash } = require('./context');
+const { normalizeRoleStats } = require('./role_stats');
 const RolePlanner = require('./role_planner');
 const Sequence = require('./sequence');
 const PityFrontier = require('./pity_seed_frontier');
@@ -365,6 +366,15 @@ function attachRouteStepStates(context, raw, targets, result) {
 async function solveJoint(raw, targetIds, options) {
     const o = options || {};
     const context = o.context || loadAWash();
+    const suppliedStats = raw.role_stats || {};
+    raw = normalizeRoleStats(raw, context);
+    const candidatePoolCorrected = Object.values(context.TALENT_DATA).some(talent => {
+        const limit = talent && talent.limits && talent.limits.sx_limit;
+        if (!Array.isArray(limit) || limit.length !== 2) return false;
+        const [attribute, minimum] = limit;
+        return (Number(suppliedStats[attribute]) >= Number(minimum))
+            !== (Number(raw.role_stats?.[attribute]) >= Number(minimum));
+    });
     const sourceRaw = raw;
     const sourceZizhi = Number(raw && raw.zizhi) || 153;
     const upgradeLowSlot = actualSlotCount(context, raw) < 3;
@@ -385,6 +395,33 @@ async function solveJoint(raw, targetIds, options) {
     const targets = Array.from(new Set(
         (targetIds || []).map(Number)
     ));
+    // After correcting a mismatched pool, try the corrected native candidate
+    // before the expensive seed frontiers. In first-route mode a fully replayed
+    // route is already sufficient; do not make it wait behind checkpoint work.
+    // If there is no valid candidate, retain the normal frontier search below.
+    if (o.earlyReturnOnRoute && candidatePoolCorrected
+        && !upgradeLowSlot && !raw.luck_seed_inited) {
+        const startedAt = Date.now();
+        try {
+            const routes = await findInitialRoutes(raw, targets, {
+                horizon: Number(o.horizon) || 2000, topN: 6,
+                limits: o.limits || {}, runtime: o.runtime || {},
+            });
+            const route = routes.filter(item => !(Number(o.budget) > 0)
+                || Number(item.pills) <= Number(o.budget))
+                .sort(compareRoute)[0];
+            if (route) return attachRouteStepStates(context, raw, targets, {
+                ok: true, status: 'found', provenOptimal: false,
+                strategy: 'awash-route-search', searchMode: 'direct-initial-route',
+                route: Object.assign({}, route, {
+                    finalTalents: route.replay?.state?.talents || [],
+                }),
+                metrics: {initializer: 'corrected-pool-initial-route',
+                    directSearchElapsedMs: Date.now() - startedAt},
+                stopReason: 'corrected-pool-first-verified-route',
+            });
+        } catch (_) { /* Continue with the normal verified search pipeline. */ }
+    }
     let plan = o.plan || null;
     let firstMethod = plan && Array.isArray(plan.methodOrder)
         ? String(plan.methodOrder[0] || '') : '';

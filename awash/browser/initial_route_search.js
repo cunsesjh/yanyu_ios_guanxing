@@ -1,8 +1,11 @@
 'use strict';
 
+const {normalizeRoleStats} = require('../role_stats');
+
 let initialized = null;
 
 function toWasmState(raw) {
+    raw = normalizeRoleStats(raw, globalThis);
     return {
         mode: 'seed',
         zizhi: Number(raw.zizhi) || 153,

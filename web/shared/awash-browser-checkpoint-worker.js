@@ -138,12 +138,30 @@
     }
   });
 
+  // awash/role_stats.js
+  var require_role_stats = __commonJS({
+    "awash/role_stats.js"(exports, module) {
+      "use strict";
+      var sharedContext = null;
+      function normalizeRoleStats(raw, context) {
+        if (Number(raw.role_id) !== 1 || !raw.role_raw) return raw;
+        const runtime = context || (sharedContext ||= require_context().loadAWash());
+        const stats = runtime.WashRoleContext.roleStats(raw.role_raw, []);
+        if (!stats) throw new Error("\u81EA\u52A8\u6D17\u8109\u65E0\u6CD5\u8BA1\u7B97\u4E3B\u89D2\u5C5E\u6027\uFF0C\u8BF7\u91CD\u65B0\u5BFC\u5165\u5B8C\u6574\u5B58\u6863\u3002");
+        return Object.assign({}, raw, { role_stats: stats });
+      }
+      module.exports = { normalizeRoleStats };
+    }
+  });
+
   // awash/browser/initial_route_search.js
   var require_initial_route_search = __commonJS({
     "awash/browser/initial_route_search.js"(exports, module) {
       "use strict";
+      var { normalizeRoleStats } = require_role_stats();
       var initialized = null;
       function toWasmState(raw) {
+        raw = normalizeRoleStats(raw, globalThis);
         return {
           mode: "seed",
           zizhi: Number(raw.zizhi) || 153,

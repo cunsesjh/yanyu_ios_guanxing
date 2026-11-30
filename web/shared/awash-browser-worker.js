@@ -26,6 +26,22 @@
     }
   });
 
+  // awash/role_stats.js
+  var require_role_stats = __commonJS({
+    "awash/role_stats.js"(exports, module) {
+      "use strict";
+      var sharedContext = null;
+      function normalizeRoleStats(raw, context) {
+        if (Number(raw.role_id) !== 1 || !raw.role_raw) return raw;
+        const runtime = context || (sharedContext ||= require_context().loadAWash());
+        const stats = runtime.WashRoleContext.roleStats(raw.role_raw, []);
+        if (!stats) throw new Error("\u81EA\u52A8\u6D17\u8109\u65E0\u6CD5\u8BA1\u7B97\u4E3B\u89D2\u5C5E\u6027\uFF0C\u8BF7\u91CD\u65B0\u5BFC\u5165\u5B8C\u6574\u5B58\u6863\u3002");
+        return Object.assign({}, raw, { role_stats: stats });
+      }
+      module.exports = { normalizeRoleStats };
+    }
+  });
+
   // awash/role_planner.js
   var require_role_planner = __commonJS({
     "awash/role_planner.js"(exports, module) {
@@ -380,8 +396,10 @@
   var require_initial_route_search = __commonJS({
     "awash/browser/initial_route_search.js"(exports, module) {
       "use strict";
+      var { normalizeRoleStats } = require_role_stats();
       var initialized = null;
       function toWasmState(raw) {
+        raw = normalizeRoleStats(raw, globalThis);
         return {
           mode: "seed",
           zizhi: Number(raw.zizhi) || 153,
@@ -5494,6 +5512,7 @@
     "awash/solve.js"(exports, module) {
       "use strict";
       var { loadAWash } = require_context();
+      var { normalizeRoleStats } = require_role_stats();
       var RolePlanner = require_role_planner();
       var Sequence = require_sequence();
       var PityFrontier = require_pity_seed_frontier();
@@ -5791,6 +5810,14 @@
       async function solveJoint2(raw, targetIds, options) {
         const o = options || {};
         const context = o.context || loadAWash();
+        const suppliedStats = raw.role_stats || {};
+        raw = normalizeRoleStats(raw, context);
+        const candidatePoolCorrected = Object.values(context.TALENT_DATA).some((talent) => {
+          const limit = talent && talent.limits && talent.limits.sx_limit;
+          if (!Array.isArray(limit) || limit.length !== 2) return false;
+          const [attribute, minimum] = limit;
+          return Number(suppliedStats[attribute]) >= Number(minimum) !== Number(raw.role_stats?.[attribute]) >= Number(minimum);
+        });
         const sourceRaw = raw;
         const sourceZizhi = Number(raw && raw.zizhi) || 153;
         const upgradeLowSlot = actualSlotCount(context, raw) < 3;
@@ -5803,6 +5830,34 @@
         const targets = Array.from(new Set(
           (targetIds || []).map(Number)
         ));
+        if (o.earlyReturnOnRoute && candidatePoolCorrected && !upgradeLowSlot && !raw.luck_seed_inited) {
+          const startedAt = Date.now();
+          try {
+            const routes = await findInitialRoutes(raw, targets, {
+              horizon: Number(o.horizon) || 2e3,
+              topN: 6,
+              limits: o.limits || {},
+              runtime: o.runtime || {}
+            });
+            const route = routes.filter((item) => !(Number(o.budget) > 0) || Number(item.pills) <= Number(o.budget)).sort(compareRoute)[0];
+            if (route) return attachRouteStepStates(context, raw, targets, {
+              ok: true,
+              status: "found",
+              provenOptimal: false,
+              strategy: "awash-route-search",
+              searchMode: "direct-initial-route",
+              route: Object.assign({}, route, {
+                finalTalents: route.replay?.state?.talents || []
+              }),
+              metrics: {
+                initializer: "corrected-pool-initial-route",
+                directSearchElapsedMs: Date.now() - startedAt
+              },
+              stopReason: "corrected-pool-first-verified-route"
+            });
+          } catch (_) {
+          }
+        }
         let plan = o.plan || null;
         let firstMethod = plan && Array.isArray(plan.methodOrder) ? String(plan.methodOrder[0] || "") : "";
         let fixedRoot = null;

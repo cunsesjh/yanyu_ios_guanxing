@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const U = require('./dev/unified_runner');
+const {normalizeRoleStats} = require('./role_stats');
 
 const ROOT = __dirname;
 const ENGINE = path.join(ROOT, 'initial_route_engine');
@@ -50,6 +51,7 @@ function loadInitialRouteContext() {
 }
 
 function toWasmState(raw) {
+    raw = normalizeRoleStats(raw);
     return {
         mode: 'seed',
         zizhi: Number(raw.zizhi) || 153,
