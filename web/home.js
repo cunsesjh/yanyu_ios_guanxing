@@ -6,9 +6,7 @@
         var hasSave = !!(shared && shared.data);
         var status = document.getElementById('homeSaveStatus');
         var mainRole = document.getElementById('homeMainRole');
-        var partial = !!(shared && shared.meta && shared.meta.partial);
-        if (status) status.textContent = hasSave ? (partial ? '已导入部分数据' : '导入成功') : '未导入';
-        if (partial && shared.meta.warning) setMessage('导入成功（部分数据）：' + shared.meta.warning, false);
+        if (status) status.textContent = hasSave ? '导入成功' : '未导入';
         if (mainRole) {
             mainRole.textContent = hasSave && typeof getArchiveMainRoleName === 'function'
                 ? getArchiveMainRoleName(shared.data)
@@ -27,32 +25,27 @@
 
     async function handleImport(file) {
         if (!file) return;
-        var input = document.getElementById('saveFileInput');
-        if (input) input.disabled = true;
         if (typeof _importFeedback === 'function') _importFeedback(true);
         setMessage('正在读取存档…', false);
         try {
-            // JSON / HAR 均只在本机解析，不上传抓包内容。
+            // 网页端只接受明文 JSON 存档。
             var result = await decryptSaveFile(file);
             if (typeof saveShareStore !== 'function' || !saveShareStore(result.data, {
                 version: result.version,
                 platform: result.platform || '',
-                channel: result.channel || '',
-                format: result.format || 'json',
-                partial: !!result.partial,
-                warning: result.warning || ''
+                channel: '',
+                format: result.format || 'json'
             })) {
                 throw new Error('浏览器无法保存存档，请检查本地存储权限或剩余空间');
             }
-            renderHomeState();
-            setMessage(result.warning ? '导入成功（部分数据）：' + result.warning : '导入成功', false);
+            renderHomeState(result.data);
+            setMessage('导入成功', false);
         } catch (error) {
             var message = error && error.message ? String(error.message) : '';
             if (message === 'SAVE_FILE_UNSUPPORTED') setMessage('存档失败', true);
             else if (message === 'PLAIN_JSON_INVALID') setMessage('不是有效的存档文件（缺少必要字段）', true);
             else setMessage(message || '数据错误', true);
         } finally {
-            if (input) input.disabled = false;
             if (typeof _importFeedback === 'function') _importFeedback(false);
         }
     }

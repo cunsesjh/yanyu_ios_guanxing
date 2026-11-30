@@ -15,8 +15,6 @@ const APP_SHELL = [
     './shared/version.js',
     './shared/archive_state.js',
     './shared/save_decrypt.js',
-    './shared/har_decode.js',
-    './shared/har_decode_worker.js',
     './shared/pako.min.js',
     './shared/sql-wasm.js',
     './shared/sql-wasm-embed.js'
