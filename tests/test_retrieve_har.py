@@ -6,6 +6,7 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+from yyjh.capture import envelope
 from yyjh.capture.retrieve import (CURRENT_GAME_VERSION, decode_response, fetch,
                                    prepare, session_from_har)
 
@@ -143,6 +144,35 @@ class RetrieveHarTests(unittest.TestCase):
         self.assertEqual(session['area'], '1')
         self.assertEqual(session['platform'], 'ios')
         self.assertIn('wlfypre.whalegame.cn', session['url'])
+
+    def test_ios_production_whalegame_host_and_spaced_headers_match(self):
+        """v73670 iOS 正式服换域名；ProxyPin 导出的头值可能带空格。"""
+        request = {
+            'acc': ' ios-account ', 'session': ' 9329965778 ', 'area': ' 20 ',
+            'command': ' startGame ', 'channel': ' lanjing_ios ',
+            'realchannel': ' lanjing_ios ', 'plat': ' ios ', 'ver': ' 73670 ',
+            'appver': ' 73648 ', 'sn': ' device-sn ',
+        }
+        entries = [entry(
+            '2026-12-01T11:02:17Z', '/api_command', request,
+            {'k': ' new-host-k '}, host='wlfyios.whalegame.cn')]
+        with tempfile.TemporaryDirectory() as folder:
+            har_path = Path(folder) / 'capture.har'
+            har_path.write_text(json.dumps({'log': {'entries': entries}}),
+                                encoding='utf-8')
+            with patch('yyjh.capture.retrieve.protocol.derive',
+                       return_value={'real_key': '0123456789abcdef'}):
+                session = session_from_har(har_path)
+
+        self.assertEqual(session['url'],
+                         'https://wlfyios.whalegame.cn/api_command')
+        self.assertEqual(session['account'], 'ios-account')
+        self.assertEqual(session['session'], '9329965778')
+        self.assertEqual(session['area'], '20')
+        self.assertEqual(session['platform'], 'ios')
+        self.assertEqual(session['headers']['ver'], '73670')
+        self.assertEqual(envelope._platform_of(
+            {'plat': 'ios'}, 'wlfyios.whalegame.cn'), 'ios')
 
     def test_decode_response_uses_extra_psw(self):
         """v73618+ 内层 psw 由 extra 下发：decode_response 要能用它解存档。"""

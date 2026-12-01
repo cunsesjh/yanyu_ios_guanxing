@@ -29,6 +29,7 @@ RSA_N = int(
 HOSTS = frozenset(('ios.wlfy.blue8.cn', 'andr.wlfy.blue8.cn',
                    'pre.wlfy.blue8.cn',           # 先行服（ios/android 同域名，按渠道头判平台）
                    'wlfypre.whalegame.cn',        # 先行服新域名（v1.125.73618+/73618+，HTTPS）
+                   'wlfyios.whalegame.cn',        # iOS 正式服（v1.125.73670+/73670+，HTTPS）
                    'yanyuonline.novastargame.net'))  # 国际服（xinma 等，按渠道头判平台）
 COPY_HEADERS = ('ver', 'appver', 'channel', 'realchannel', 'whale', 'lang',
                 'blue', 'green', 'user-agent', 'plat', 'sn', 'sn2', 'sn3')

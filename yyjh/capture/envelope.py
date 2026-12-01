@@ -25,7 +25,8 @@ MAX_SAVE_BYTES = 32 * 1024 * 1024
 COMMANDS = frozenset(('upload3', 'upload_auto3', 'download3'))
 PLATFORM_HOSTS = {'ios.wlfy.blue8.cn': 'ios', 'andr.wlfy.blue8.cn': 'android',
                   'pre.wlfy.blue8.cn': 'ios',    # 先行服（同域名也走安卓，下面按 plat 头兜底）
-                  'wlfypre.whalegame.cn': 'ios'}  # 先行服新域名（v73618+/1.125.73618+，同样按 plat 头兜底）
+                  'wlfypre.whalegame.cn': 'ios',  # 先行服新域名（v73618+/1.125.73618+，同样按 plat 头兜底）
+                  'wlfyios.whalegame.cn': 'ios'}  # iOS 正式服（v73670+/1.125.73670+）
 # 兜底内层密钥（psw + 渠道后缀）；优先还试 keytables 的版本化候选
 INNER_KEYS_FALLBACK = {
     'android': ('xi9iz9h4po06ewkx',),
