@@ -32,6 +32,10 @@ HOSTS = frozenset(('ios.wlfy.blue8.cn', 'andr.wlfy.blue8.cn',
                    'yanyuonline.novastargame.net'))  # 国际服（xinma 等，按渠道头判平台）
 COPY_HEADERS = ('ver', 'appver', 'channel', 'realchannel', 'whale', 'lang',
                 'blue', 'green', 'user-agent', 'plat', 'sn', 'sn2', 'sn3')
+# The game rejects otherwise valid saved sessions with code=5 after a client
+# update. These are protocol headers, not credentials; refreshing them lets an
+# existing encrypted session keep downloading its own current cloud save.
+CURRENT_GAME_VERSION = '73670'
 
 
 def _platform_of(headers, host):
@@ -164,6 +168,8 @@ def decode_response(payload, key, session):
     if not isinstance(payload, dict) or payload.get('code') != 0:
         if isinstance(payload, dict) and payload.get('code') == 6:
             raise ValueError('登录会话已失效，请重新进入角色并导出新的 HAR')
+        if isinstance(payload, dict) and payload.get('code') == 5:
+            raise ValueError('游戏服务器要求更新客户端版本，当前版本头仍未被接受')
         raise ValueError('游戏服务器未返回成功的 download3 响应')
     try:
         cipher = base64.b64decode(payload['data'], validate=True)
@@ -188,8 +194,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def fetch(session):
-    """One download request to the original game host; never follows redirects."""
+def _fetch_payload(session):
+    """Send one request and return its JSON payload plus ephemeral key."""
     url = urlsplit(session['url'])
     if (url.hostname not in HOSTS or url.scheme not in ('http', 'https')
             or url.path != '/api_command' or url.username or url.password or url.port):
@@ -210,6 +216,25 @@ def fetch(session):
         payload = json.loads(raw)
     except ValueError:
         raise ValueError('游戏服务器返回的不是有效 JSON') from None
+    return payload, key
+
+
+def fetch(session):
+    """Download from the original host, refreshing stale version headers once."""
+    payload, key = _fetch_payload(session)
+    headers = session.get('headers') if isinstance(session.get('headers'), dict) else {}
+    if (isinstance(payload, dict) and payload.get('code') == 5
+            and (str(headers.get('ver') or '') != CURRENT_GAME_VERSION
+                 or str(headers.get('appver') or '') != CURRENT_GAME_VERSION)):
+        retry = dict(session)
+        retry['headers'] = dict(headers, ver=CURRENT_GAME_VERSION,
+                                appver=CURRENT_GAME_VERSION)
+        payload, key = _fetch_payload(retry)
+        if isinstance(payload, dict) and payload.get('code') == 0:
+            # DownloadService persists this same session after fetch succeeds.
+            # Store only the accepted protocol headers; credentials are unchanged.
+            session['headers'] = dict(headers, ver=CURRENT_GAME_VERSION,
+                                      appver=CURRENT_GAME_VERSION)
     return decode_response(payload, key, session)
 
 

@@ -6,7 +6,8 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from yyjh.capture.retrieve import decode_response, prepare, session_from_har
+from yyjh.capture.retrieve import (CURRENT_GAME_VERSION, decode_response, fetch,
+                                   prepare, session_from_har)
 
 
 def entry(when, path, request_headers, response_headers=None, response_body=None,
@@ -29,6 +30,48 @@ def entry(when, path, request_headers, response_headers=None, response_body=None
 
 
 class RetrieveHarTests(unittest.TestCase):
+    def test_code_five_retries_with_current_version_and_persists_headers(self):
+        session = {'url': 'https://ios.wlfy.blue8.cn/api_command',
+                   'protocol_key': '0123456789abcdef', 'platform': 'ios',
+                   'account': 'acc-1', 'session': 'session-1', 'area': '31',
+                   'headers': {'ver': '73648', 'appver': '73570',
+                               'channel': 'lanjing_ios'}}
+        save = {'ServerID': '31', 'EncryptID': 'acc-1',
+                'MainRole': {'Name': 'x'}, 'Roles': [], 'Rnds': {}}
+        calls = []
+
+        def fake_payload(candidate):
+            calls.append(dict(candidate['headers']))
+            if len(calls) == 1:
+                return {'code': 5, 'msg': '请升级到最新版本'}, 'old-key'
+            return {'code': 0, 'data': base64.b64encode(b'cipher').decode()}, 'new-key'
+
+        with patch('yyjh.capture.retrieve._fetch_payload', side_effect=fake_payload), \
+             patch('yyjh.capture.retrieve.envelope.open_full',
+                   return_value=(save, 73670, 'inner-key')):
+            data, version, inner_key = fetch(session)
+
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]['ver'], CURRENT_GAME_VERSION)
+        self.assertEqual(calls[1]['appver'], CURRENT_GAME_VERSION)
+        self.assertEqual(session['headers']['ver'], CURRENT_GAME_VERSION)
+        self.assertEqual(session['headers']['appver'], CURRENT_GAME_VERSION)
+        self.assertEqual(data, save)
+        self.assertEqual(version, 73670)
+        self.assertEqual(inner_key, 'inner-key')
+
+    def test_code_five_does_not_loop_when_current_version_is_rejected(self):
+        session = {'url': 'https://ios.wlfy.blue8.cn/api_command',
+                   'protocol_key': '0123456789abcdef', 'platform': 'ios',
+                   'account': 'acc-1', 'session': 'session-1', 'area': '31',
+                   'headers': {'ver': CURRENT_GAME_VERSION,
+                               'appver': CURRENT_GAME_VERSION}}
+        with patch('yyjh.capture.retrieve._fetch_payload',
+                   return_value=({'code': 5}, 'key')) as request:
+            with self.assertRaisesRegex(ValueError, '要求更新客户端版本'):
+                fetch(session)
+        request.assert_called_once()
+
     def test_login_during_capture_uses_matching_post_login_session(self):
         old_request = {
             'acc': 'old-account', 'session': 'old-session', 'area': '7',
