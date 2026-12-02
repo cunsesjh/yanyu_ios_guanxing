@@ -187,7 +187,14 @@
     }
 
     function init() {
-        if (!el('tabBar')) return;
+        var tabBar = el('tabBar');
+        if (!tabBar) return;
+        var sequenceTab = tabBar.querySelector('[data-hengshan-tool="sequence"]');
+        // The desktop server injects this script and provides the local journal API.
+        if (sequenceTab && document.querySelector('script[src$="/desktop-ui.js"]')) {
+            TOOLS.push('sequence');
+            sequenceTab.hidden = false;
+        }
         bindEvents();
         var fromQuery = new URLSearchParams(window.location.search).get('tool');
         var initial = TOOLS.indexOf(fromQuery) >= 0 ? fromQuery : 'manual';
