@@ -4460,7 +4460,8 @@
         }
 
         function generateReverseTargetOrders(start, limit) {
-            if (!chainSearch || adapter.slotCount(start.engineState) < 3) {
+            if (!chainSearch || limit < 1 || targets.length < 2
+                || adapter.slotCount(start.engineState) < 3) {
                 return [];
             }
             const events = new Map(targets.map(id => [id, []]));
@@ -4527,6 +4528,7 @@
                         ).join('/')).join(' | '));
             }
             const multipliers = [1, 2, 4, 10];
+            const beforeTail = targets.length - 2;
             const orders = [];
             for (const tailTarget of targets) {
                 const tailEvents = (events.get(tailTarget) || [])
@@ -4547,7 +4549,7 @@
                             target: tailTarget,
                             event: tailEvent,
                         };
-                            stages[2] = {
+                            stages[beforeTail] = {
                                 target: thirdTarget,
                                 event: thirdEvent,
                             };
@@ -4602,7 +4604,7 @@
             orders.sort((a, b) =>
                 (a.tailGap - b.tailGap)
                 || (a.totalCost - b.totalCost)
-                || (a.stages[2].position - b.stages[2].position)
+                || (a.stages[beforeTail].position - b.stages[beforeTail].position)
                 || (a.order.join(',') < b.order.join(',') ? -1 : 1));
             const forwardOrders = [];
             for (const order of permutations(targets)) {

@@ -17,6 +17,13 @@ Windows 10/11 x64 下载 Release 中的 `iosGuanxing.exe`，直接运行。
 <img width="1382" height="932" alt="QQ20261108-101424" src="https://github.com/user-attachments/assets/defbd3b7-8997-47bc-a04f-f9243ef885d7" />
 
 
+## 自用模拟
+
+- **角色洗脉**在「自动模拟 → 自动模拟（自用）」选择角色、必选紫脉或兼容组，再设开槽范围和洗髓丹上限。七层主策略和后续补搜会比较三槽洗脉、保底、置换和开槽时机，优先显示通过回放的低丹路线。支持暂停、继续和导出，可手动导入参考路线供回放。
+- **恒山弟子**在 Windows 桌面版的「恒山模拟 → 弟子洗髓序列（自用）」选在册或商店弟子，再选三天赋方案。打开时默认无勾选，商店默认预测七天。可用日历限定招募日期，调整逐日刷新计划，并按弟子查看或批量导出已复验路线。
+
+两个入口均从当前存档推演，路线需在游戏中手动执行。恒山批次与已复验路线存于本地数据目录的 `hengshan-sequences.sqlite3`，回到同一份存档可继续上次批次。
+
 ## iOS抓包
 
 - 安装免费开源抓包工具 ProxyPin ，手机直接去AppStore即可安装
@@ -45,6 +52,8 @@ Windows 10/11 x64 下载 Release 中的 `iosGuanxing.exe`，直接运行。
 Python 3.11，安装 `requirements-desktop.txt` 后执行 `python desktop_main.py`。正式目标为 Windows，其他平台开发预览不持久化登录会话。
 
 离线测试：`python -m unittest discover -s tests -v`；内置网页验证：`python dev/smoke_desktop.py`。
+
+自用模拟回归可运行 `node tests/test_personal_wash.cjs` 和 `node tests/test_hengshan_sequence.cjs`。
 
 Windows 打包：安装 PyInstaller 6.x，运行 `python -m PyInstaller --noconfirm iosGuanxing.spec`。推送 `v*` 标签自动构建预览 Release，发布 EXE 与 SHA256 校验文件。
 
