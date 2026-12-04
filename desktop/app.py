@@ -186,14 +186,10 @@ class IOSBackupThread(QThread):
 
     def run(self):
         try:
-            from yyjh.ios_backup import extract_and_decode
-            result = extract_and_decode(self.backup_dir, self.password,
-                                        progress=self.progress.emit)
-            row = self.store.save_snapshot(
-                result.data, 'ios', result.server or result.data.get('ServerID', ''),
-                result.version or result.data.get('DBVersion', '未知'))
-            self.completed.emit({'row': row, 'session': None,
-                                'warning': '已从 iPhone 加密备份提取并保存存档。'})
+            from yyjh.ios_backup import extract_and_decode_candidates
+            candidates = extract_and_decode_candidates(
+                self.backup_dir, self.password, progress=self.progress.emit)
+            self.completed.emit({'candidates': candidates, 'session': None})
         except (ValueError, OSError, RuntimeError) as error:
             self.failed.emit(str(error))
         except Exception:
@@ -544,10 +540,32 @@ class MainWindow(QMainWindow):
 
     def ios_backup_complete(self, result):
         try:
-            self.open_snapshot(result['row'])
+            candidates = result.get('candidates') or []
+            if not candidates:
+                raise ValueError('备份中没有可用存档。')
+            if len(candidates) == 1:
+                selected = candidates[0]
+            else:
+                labels = [
+                    f"{item['server'] or '未知区'} 区 · {item['path'].split('/')[-2]} · {item['role']}"
+                    for item in candidates
+                ]
+                label, accepted = QInputDialog.getItem(
+                    self, '选择要导入的区服存档',
+                    '这份备份包含多个烟雨江湖区服，请选择要保存的存档：',
+                    labels, 0, False)
+                if not accepted:
+                    self.show_status('已取消导入，原有存档已保留。')
+                    return
+                selected = candidates[labels.index(label)]
+            data = selected['result'].data
+            row = self.store.save_snapshot(
+                data, 'ios', selected['server'] or data.get('ServerID', ''),
+                selected['version'] or data.get('DBVersion', '未知'))
+            self.open_snapshot(row)
             self.session = None
             self.update_buttons()
-            self.show_status(result['warning'] + ' 正在载入观星主页。')
+            self.show_status('已从 iPhone 加密备份提取并保存所选存档。正在载入观星主页。')
         except (OSError, ValueError):
             self.show_status('备份提取已保存，但页面载入失败，请从历史存档重新打开。', True)
 

@@ -11,7 +11,12 @@ from unittest.mock import patch
 
 from Crypto.Cipher import AES
 
-from yyjh.ios_backup import extract_and_decode, extract_dat_dbs
+from yyjh.ios_backup import (
+    _account_cores_from_backup,
+    extract_and_decode,
+    extract_and_decode_candidates,
+    extract_dat_dbs,
+)
 from yyjh.ios_keychain import (
     SERVICE,
     _apple_gcm_open,
@@ -60,6 +65,24 @@ def _gf_mul_test(left, right):
 
 
 class IOSBackupTests(unittest.TestCase):
+    def test_account_parser_finds_all_cocos_account_ids_in_preferences(self):
+        values = [{'id': 'area-1'}, {'id': 'area-2'}, {'name': 'no-id'}]
+        encoded = base64.b64encode(json.dumps(values).encode()).decode()
+        preference = f'<string name="myuseserver">{encoded}</string>'.encode()
+
+        class Cursor:
+            def execute(self, *_args):
+                return [('prefs', 'game-domain', b'plist metadata')]
+
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+
+        class Backup:
+            def manifest_db_cursor(self): return Cursor()
+            def _decrypt_inner_file(self, **_kwargs): return preference
+
+        self.assertEqual(_account_cores_from_backup(Backup()), ['area-1', 'area-2'])
+
     def test_backup_root_validation_happens_before_crypto(self):
         with tempfile.TemporaryDirectory() as temp:
             with self.assertRaisesRegex(ValueError, 'Manifest'):
@@ -133,7 +156,7 @@ class IOSBackupTests(unittest.TestCase):
         wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
         v_data = struct.pack('<III', 3, 1, len(wrapped)) + wrapped + _seal_empty_nonce_gcm(item_key, der)
         keychain = plistlib.dumps({'genp': [{'svce': SERVICE, 'v_Data': v_data}]}, fmt=plistlib.FMT_BINARY)
-        prefs_value = base64.b64encode(json.dumps([{'id': account}]).encode()).decode()
+        prefs_value = base64.b64encode(json.dumps([{'id': 'other-account'}, {'id': account}]).encode()).decode()
         prefs = f'<string name="myuseserver">{prefs_value}</string>'.encode()
 
         expected = {'DBVersion': 73672, 'ServerID': 25, 'EncryptID': account,
@@ -190,9 +213,15 @@ class IOSBackupTests(unittest.TestCase):
             sqlitedb.write_save(str(db_path), save_id, content, '{}')
             fake_result = SimpleNamespace(data=expected, server='25', version='00073672',
                                           kind='db')
+            def decode_for_account(path, runtime='ios', outer_key=None):
+                if outer_key != outer_key_expected:
+                    raise ValueError('wrong account')
+                return fake_result
+
+            outer_key_expected = outer_key
             with patch('yyjh.ios_backup._library', return_value=(
                     FakeBackup, BackupError, BackupError, BackupError)), \
-                 patch('yyjh.localdb.decrypt.decode_db', return_value=fake_result) as decode:
+                 patch('yyjh.localdb.decrypt.decode_db', side_effect=decode_for_account) as decode:
                 result = extract_and_decode(root, 'backup-password')
 
         self.assertEqual(result.data, expected)

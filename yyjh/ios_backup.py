@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import base64
 import json
+import plistlib
 import re
 import tempfile
 from pathlib import Path
@@ -84,7 +85,15 @@ def extract_dat_dbs(backup_dir, password, progress=lambda text: None):
 
 
 def extract_and_decode(backup_dir, password, runtime='ios', progress=lambda text: None):
-    """Extract candidate databases and decode the first complete save."""
+    """Extract and decode the first complete save (compatibility helper)."""
+    candidates = extract_and_decode_candidates(backup_dir, password, runtime, progress)
+    if not candidates:
+        raise ValueError('已找到烟雨江湖 dat.db，但没有可解析的存档。')
+    return candidates[0]['result']
+
+
+def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=lambda text: None):
+    """Decode every account/save found in an encrypted iPhone backup."""
     from .localdb.decrypt import decode_db
     from .ios_keychain import derive_outer_key, device_value_from_backup
 
@@ -101,8 +110,8 @@ def extract_and_decode(backup_dir, password, runtime='ios', progress=lambda text
         device_value = device_value_from_backup(backup)
         if not device_value:
             raise ValueError('备份钥匙串中没有找到烟雨江湖装置值。')
-        account_core = _account_core_from_backup(backup)
-        if not account_core:
+        account_cores = _account_cores_from_backup(backup)
+        if not account_cores:
             raise ValueError('备份中没有找到烟雨江湖账号标识，无法派生外层密钥。')
         progress('装置值提取成功，正在解码烟雨江湖存档…')
         rows = list(backup._get_manifest_rows_generator(
@@ -110,6 +119,7 @@ def extract_and_decode(backup_dir, password, runtime='ios', progress=lambda text
         if not rows:
             raise FileNotFoundError('备份中没有找到烟雨江湖 dat.db。')
         failures = []
+        candidates = []
         with tempfile.TemporaryDirectory(prefix='guanxing-ios-backup-') as temp:
             for index, (file_id, domain, relative_path, _meta) in enumerate(rows, 1):
                 raw = backup._decrypt_inner_file(
@@ -119,15 +129,28 @@ def extract_and_decode(backup_dir, password, runtime='ios', progress=lambda text
                 path = os.path.join(temp, f'dat-{index}.db')
                 with open(path, 'wb') as stream:
                     stream.write(raw)
-                try:
-                    outer_key = derive_outer_key(account_core, device_value)
-                    progress(f'正在解析第 {index}/{len(rows)} 个存档…')
-                    result = decode_db(path, runtime=runtime, outer_key=outer_key)
-                    result.source = f'{backup_dir}::{domain}/{relative_path}'
-                    result.kind = 'ios-backup'
-                    return result
-                except Exception as exc:
-                    failures.append(str(exc))
+                for account_core in account_cores:
+                    try:
+                        outer_key = derive_outer_key(account_core, device_value)
+                        progress(f'正在解析第 {index}/{len(rows)} 个存档…')
+                        result = decode_db(path, runtime=runtime, outer_key=outer_key)
+                        result.source = f'{backup_dir}::{domain}/{relative_path}'
+                        result.kind = 'ios-backup'
+                        data = result.data if isinstance(result.data, dict) else {}
+                        candidates.append({
+                            'result': result,
+                            'account': account_core,
+                            'server': str(result.server or data.get('ServerID', '')),
+                            'version': result.version or data.get('DBVersion', ''),
+                            'role': str((data.get('MainRole') or {}).get('Name', '')
+                                        or data.get('Name', '') or '未命名角色'),
+                            'path': f'{domain}/{relative_path}',
+                        })
+                        break
+                    except Exception as exc:
+                        failures.append(str(exc))
+        if candidates:
+            return candidates
         raise ValueError('已找到烟雨江湖 dat.db，但无法解码：' +
                          (failures[-1] if failures else '没有可解析的 dat.db'))
     finally:
@@ -135,27 +158,55 @@ def extract_and_decode(backup_dir, password, runtime='ios', progress=lambda text
             backup._cleanup()
 
 
-def _account_core_from_backup(backup):
-    """Read the account core from the game's backed-up preferences."""
+def _account_cores_from_backup(backup):
+    """Read all account cores from the game's backed-up preferences."""
+    found = []
     with backup.manifest_db_cursor() as cursor:
         rows = list(cursor.execute(
             "SELECT fileID, domain, file FROM Files "
-            "WHERE relativePath = ? AND domain LIKE ? AND flags=1",
-            (YANYU_PREFS_PATH, YANYU_DOMAIN)))
+            "WHERE (relativePath LIKE ? OR relativePath LIKE ?) "
+            "AND domain LIKE ? AND flags=1",
+            ('%Preferences%', '%prefs%', YANYU_DOMAIN)))
     for file_id, _domain, file_blob in rows:
         raw = backup._decrypt_inner_file(file_id=file_id, file_bplist=file_blob)
         if not raw:
             continue
-        match = re.search(rb'name="myuseserver">([A-Za-z0-9+/=]+)<', raw)
-        if not match:
-            continue
+        payloads = []
+        # Cocos preferences normally store a base64 JSON list, but the key
+        # and wrapper changed between iOS releases. Inspect only preference
+        # files belonging to the game and accept XML/plist/JSON variants.
+        for match in re.finditer(rb'>([A-Za-z0-9+/=_-]{12,})<', raw):
+            token = match.group(1)
+            for decoder in (base64.b64decode, base64.urlsafe_b64decode):
+                try:
+                    padded = token + b'=' * (-len(token) % 4)
+                    decoded = (decoder(padded, validate=False)
+                               if decoder is base64.b64decode else decoder(padded))
+                    if decoded.startswith((b'{', b'[')):
+                        payloads.append(json.loads(decoded.decode('utf-8')))
+                        break
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+                    pass
         try:
-            decoded = base64.b64decode(match.group(1), validate=True)
-            payload = json.loads(decoded.decode('utf-8'))
-            if isinstance(payload, list) and payload and isinstance(payload[0], dict):
-                value = payload[0].get('id')
-                if value:
-                    return str(value)
+            payloads.append(json.loads(raw.decode('utf-8')))
         except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
-            continue
-    return None
+            pass
+        try:
+            parsed = plistlib.loads(raw)
+            payloads.append(parsed)
+        except (ValueError, plistlib.InvalidFileException, TypeError):
+            pass
+        for payload in payloads:
+            entries = payload if isinstance(payload, list) else [payload]
+            for entry in entries:
+                if isinstance(entry, dict) and entry.get('id'):
+                    value = str(entry['id'])
+                    if value not in found:
+                        found.append(value)
+    return found
+
+
+def _account_core_from_backup(backup):
+    """Backward-compatible single-account helper."""
+    values = _account_cores_from_backup(backup)
+    return values[0] if values else None
