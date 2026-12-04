@@ -38,7 +38,11 @@ awash_runner.append((node_executable, 'node'))
 a = Analysis([str(root / 'desktop_main.py')], pathex=[str(root)],
              binaries=[], datas=web_datas + awash_datas + awash_runner + [(str(root / 'assets' / 'iosGuanxing.png'), 'assets'),
                                              (str(root / 'keys.json'), '.')],
-             hiddenimports=[], hookspath=[], hooksconfig={}, runtime_hooks=[],
+             hiddenimports=['iphone_backup_decrypt',
+                           'iphone_backup_decrypt.iphone_backup',
+                           'iphone_backup_decrypt.utils',
+                           'iphone_backup_decrypt.exceptions'],
+             hookspath=[], hooksconfig={}, runtime_hooks=[],
              excludes=['tkinter', 'PyQt5', 'PyQt6'], noarchive=False)
 
 # Qt's hook includes every Chromium locale. The application is Chinese and

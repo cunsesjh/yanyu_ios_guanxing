@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPix
 from PySide6.QtWidgets import (QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout,
                               QLabel, QListWidget, QListWidgetItem, QMainWindow,
                               QMessageBox, QProgressBar, QPushButton, QStackedWidget,
-                              QVBoxLayout, QWidget)
+                              QVBoxLayout, QWidget, QInputDialog, QLineEdit)
 from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineProfile,
                                     QWebEngineUrlRequestInterceptor, QWebEngineSettings)
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -172,6 +172,36 @@ class DownloadThread(QThread):
             self.failed.emit('导入或解码未完成，请检查 HAR / dat.json 后重试。之前的存档已保留。')
 
 
+class IOSBackupThread(QThread):
+    """Read only the Yanyu files from an encrypted iPhone backup."""
+    progress = Signal(str)
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, store, backup_dir, password):
+        super().__init__()
+        self.store = store
+        self.backup_dir = backup_dir
+        self.password = password
+
+    def run(self):
+        try:
+            from yyjh.ios_backup import extract_and_decode
+            result = extract_and_decode(self.backup_dir, self.password,
+                                        progress=self.progress.emit)
+            row = self.store.save_snapshot(
+                result.data, 'ios', result.server or result.data.get('ServerID', ''),
+                result.version or result.data.get('DBVersion', '未知'))
+            self.completed.emit({'row': row, 'session': None,
+                                'warning': '已从 iPhone 加密备份提取并保存存档。'})
+        except (ValueError, OSError, RuntimeError) as error:
+            self.failed.emit(str(error))
+        except Exception:
+            self.failed.emit('iPhone 备份提取失败，请确认备份密码和目录格式。')
+        finally:
+            self.password = ''
+
+
 class UpdateThread(QThread):
     completed = Signal(object)
     failed = Signal(str)
@@ -268,6 +298,7 @@ class MainWindow(QMainWindow):
         self.session = None
         self.current = None
         self.worker = None
+        self.ios_backup_worker = None
         self.update_worker = None
         self.update_download_worker = None
         self.update_download_result = None
@@ -308,6 +339,8 @@ class MainWindow(QMainWindow):
         sidebar.addWidget(self.refresh_button)
         self.import_button = self.button('＋  导入 HAR / dat.json', self.select_file)
         sidebar.addWidget(self.import_button)
+        self.ios_backup_button = self.button('  从 iPhone 备份提取', self.select_ios_backup)
+        sidebar.addWidget(self.ios_backup_button)
         self.history_button = self.button('◷  历史存档', self.show_history)
         sidebar.addWidget(self.history_button)
         self.data_location_button = self.button('▣  数据存储位置', self.show_data_location)
@@ -458,9 +491,11 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1500, self.check_for_updates_automatically)
 
     def update_buttons(self):
-        busy = self.worker is not None or self.update_download_worker is not None
+        busy = (self.worker is not None or self.ios_backup_worker is not None
+                or self.update_download_worker is not None)
         self.refresh_button.setEnabled(not busy and self.session is not None)
         self.import_button.setEnabled(not busy)
+        self.ios_backup_button.setEnabled(not busy)
         self.history_button.setEnabled(not busy and bool(self.store.list_snapshots()))
         self.welcome.select_button.setEnabled(not busy)
         self.home_button.setEnabled(self.current is not None)
@@ -481,6 +516,47 @@ class MainWindow(QMainWindow):
             '存档文件 (*.har *.json);;HAR 文件 (*.har);;dat.json (*.json)')
         if path:
             self.start_download(path)
+
+    def select_ios_backup(self):
+        if self.worker or self.ios_backup_worker:
+            return
+        backup_dir = QFileDialog.getExistingDirectory(
+            self, '选择 iPhone 加密本机备份目录')
+        if not backup_dir:
+            return
+        password, accepted = QInputDialog.getText(
+            self, '备份密码',
+            '请输入创建这份加密备份时设置的密码：',
+            QLineEdit.Password)
+        if accepted and password:
+            self.start_ios_backup(backup_dir, password)
+
+    def start_ios_backup(self, backup_dir, password):
+        self.ios_backup_worker = IOSBackupThread(self.store, backup_dir, password)
+        self.ios_backup_worker.progress.connect(self.show_status)
+        self.ios_backup_worker.completed.connect(self.ios_backup_complete)
+        self.ios_backup_worker.failed.connect(self.download_failed)
+        self.ios_backup_worker.finished.connect(self.ios_backup_finished)
+        self.progress.show()
+        self.show_status('正在读取 iPhone 加密备份…')
+        self.update_buttons()
+        self.ios_backup_worker.start()
+
+    def ios_backup_complete(self, result):
+        try:
+            self.open_snapshot(result['row'])
+            self.session = None
+            self.update_buttons()
+            self.show_status(result['warning'] + ' 正在载入观星主页。')
+        except (OSError, ValueError):
+            self.show_status('备份提取已保存，但页面载入失败，请从历史存档重新打开。', True)
+
+    def ios_backup_finished(self):
+        worker = self.ios_backup_worker
+        self.ios_backup_worker = None
+        worker.deleteLater()
+        self.progress.hide()
+        self.update_buttons()
 
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls()
@@ -858,12 +934,13 @@ class MainWindow(QMainWindow):
             download.cancel()
 
     def closeEvent(self, event):
-        if self.worker:
+        if self.worker or self.ios_backup_worker:
             response = QMessageBox.question(self, '正在下载',
-                '等待本次请求结束并保存后自动退出？', QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                '等待本次请求或备份提取结束并保存后自动退出？',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if response == QMessageBox.Yes:
                 self.closing_after_download = True
-                self.show_status('正在等待本次请求结束，随后自动退出…')
+                self.show_status('正在等待当前任务结束，随后自动退出…')
             event.ignore()
             return
         if self.update_download_worker and self.update_download_worker.isRunning():
