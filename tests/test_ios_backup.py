@@ -258,7 +258,7 @@ class IOSBackupTests(unittest.TestCase):
             sqlitedb.write_save(str(db_path), save_id, content, '{}')
             fake_result = SimpleNamespace(data=expected, server='25', version='00073672',
                                           kind='db')
-            def decode_for_account(path, runtime='ios', outer_key=None):
+            def decode_for_account(path, runtime='ios', outer_key=None, account=None):
                 if outer_key != outer_key_expected:
                     raise ValueError('wrong account')
                 return fake_result
@@ -271,7 +271,9 @@ class IOSBackupTests(unittest.TestCase):
 
         self.assertEqual(result.data, expected)
         self.assertEqual(result.kind, 'ios-backup')
+        self.assertEqual(decode.call_count, 1)
         self.assertEqual(decode.call_args.kwargs['outer_key'], outer_key)
+        self.assertEqual(decode.call_args.kwargs['account'], account)
 
 
 if __name__ == '__main__':

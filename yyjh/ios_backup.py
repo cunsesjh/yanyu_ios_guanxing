@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import base64
+import hashlib
 import json
 import plistlib
 import re
@@ -96,6 +97,7 @@ def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=
                                  diagnostic=lambda text: None):
     """Decode every account/save found in an encrypted iPhone backup."""
     from .localdb.decrypt import decode_db
+    from .localdb import sqlitedb
     from .ios_keychain import derive_outer_key, device_value_from_backup
 
     # Keep one unlocked backup open so the keychain and dat.db use the same
@@ -121,6 +123,7 @@ def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=
             raise FileNotFoundError('备份中没有找到烟雨江湖 dat.db。')
         failures = []
         candidates = []
+        matched_rows = 0
         with tempfile.TemporaryDirectory(prefix='guanxing-ios-backup-') as temp:
             for index, (file_id, domain, relative_path, _meta) in enumerate(rows, 1):
                 raw = backup._decrypt_inner_file(
@@ -130,28 +133,44 @@ def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=
                 path = os.path.join(temp, f'dat-{index}.db')
                 with open(path, 'wb') as stream:
                     stream.write(raw)
-                for account_core in account_cores:
-                    try:
-                        outer_key = derive_outer_key(account_core, device_value)
-                        progress(f'正在解析第 {index}/{len(rows)} 个存档…')
-                        result = decode_db(path, runtime=runtime, outer_key=outer_key)
-                        result.source = f'{backup_dir}::{domain}/{relative_path}'
-                        result.kind = 'ios-backup'
-                        data = result.data if isinstance(result.data, dict) else {}
-                        candidates.append({
-                            'result': result,
-                            'account': account_core,
-                            'server': str(result.server or data.get('ServerID', '')),
-                            'version': result.version or data.get('DBVersion', ''),
-                            'role': str((data.get('MainRole') or {}).get('Name', '')
-                                        or data.get('Name', '') or '未命名角色'),
-                            'path': f'{domain}/{relative_path}',
-                        })
-                        break
-                    except Exception as exc:
-                        failures.append(str(exc))
+                try:
+                    save_rows = sqlitedb.read_all(path)
+                except Exception as exc:
+                    failures.append(str(exc))
+                    continue
+                for row_index, save_row in enumerate(save_rows, 1):
+                    save_id = str(save_row.get('id') or '').lower()
+                    for account_core in account_cores:
+                        if hashlib.md5(account_core.encode('utf-8')).hexdigest() != save_id:
+                            continue
+                        matched_rows += 1
+                        diagnostic(f'账号与存档索引匹配：文件序号={index}；行序号={row_index}')
+                        row_path = os.path.join(temp, f'dat-{index}-row-{row_index}.db')
+                        sqlitedb.write_save(row_path, save_row['id'],
+                                            save_row['content'], save_row['player'])
+                        try:
+                            outer_key = derive_outer_key(account_core, device_value)
+                            progress(f'正在解析第 {index}/{len(rows)} 个存档…')
+                            result = decode_db(row_path, runtime=runtime,
+                                               outer_key=outer_key, account=account_core)
+                            result.source = f'{backup_dir}::{domain}/{relative_path}'
+                            result.kind = 'ios-backup'
+                            data = result.data if isinstance(result.data, dict) else {}
+                            candidates.append({
+                                'result': result,
+                                'account': account_core,
+                                'server': str(result.server or data.get('ServerID', '')),
+                                'version': result.version or data.get('DBVersion', ''),
+                                'role': str((data.get('MainRole') or {}).get('Name', '')
+                                            or data.get('Name', '') or '未命名角色'),
+                                'path': f'{domain}/{relative_path}',
+                            })
+                        except Exception as exc:
+                            failures.append(str(exc))
         if candidates:
             return candidates
+        if matched_rows == 0:
+            raise ValueError('备份中提取到的账号候选与 dat.db 存档索引不匹配；无法确认账号标识。')
         raise ValueError('已找到烟雨江湖 dat.db，但无法解码：' +
                          (failures[-1] if failures else '没有可解析的 dat.db'))
     finally:
