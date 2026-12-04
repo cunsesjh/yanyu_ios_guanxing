@@ -32,6 +32,17 @@ CHANNEL_SUFFIXES = {
     'meeo0wmk': '新服（较新版本）',
 }
 
+# The iOS backup extractor ships a small version-agnostic fallback pool for
+# local dat.db files. Newer save versions may not yet have an exact entry in
+# INNER_KEY_ROWS, but the payload still decrypts with one of these platform
+# keys. Keep this as a fallback after version-specific candidates; the save
+# parser validates the result as JSON before accepting a key.
+IOS_BACKUP_INNER_KEY_CANDIDATES = (
+    'omr2iyuoyoqkmrtj', 'omr2iyuopo06ewkx',
+    '4gyj1jy4yoqkmrtj', '4gyj1jy4po06ewkx',
+    'xi9iz9h4yoqkmrtj', 'xi9iz9h4po06ewkx',
+)
+
 # ────────────────────────────────────────────────────────────────
 # 2. 内层密钥原始表:  (runtime, version, psw, suffix)
 # ────────────────────────────────────────────────────────────────
@@ -285,7 +296,7 @@ def lookup_inner_key(runtime, version, extras=()):
 
 
 def candidate_inner_keys(runtime, version):
-    """给定版本号能想到的所有候选（用于逐个试解密）。"""
+    """给定版本的精确候选，加上该平台的离线提档兜底候选。"""
     out = []
     k = INNER_KEYS.get((runtime, version))
     if k:
@@ -312,6 +323,10 @@ def candidate_inner_keys(runtime, version):
                 c = psw2 + suf
                 if c not in out:
                     out.append(c)
+    if runtime == 'ios':
+        for candidate in IOS_BACKUP_INNER_KEY_CANDIDATES:
+            if candidate not in out:
+                out.append(candidate)
     return out
 
 

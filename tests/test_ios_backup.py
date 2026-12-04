@@ -26,6 +26,7 @@ from yyjh.ios_keychain import (
     derive_outer_key,
 )
 from yyjh.game import savefmt
+from yyjh.config import keytables
 from yyjh.localdb import sqlitedb
 
 
@@ -278,6 +279,23 @@ class IOSBackupTests(unittest.TestCase):
         ).hexdigest()[-8:]
         self.assertEqual(derive_outer_key(account, device), half_device + half_account)
 
+    def test_ios_backup_inner_key_fallback_is_version_agnostic(self):
+        # The extraction tool tries its iOS platform pool for local backup
+        # rows even when a version-specific key table entry is absent.
+        account = 'fallback-account-73672'
+        outer_key = 'o' * 16
+        for version in (73648, 73672):
+            candidates = keytables.candidate_inner_keys('ios', '%08d' % version)
+            self.assertTrue(set(keytables.IOS_BACKUP_INNER_KEY_CANDIDATES).issubset(candidates))
+            self.assertNotIn('po06ewkx', candidates)
+            data = {'DBVersion': version, 'EncryptID': account,
+                    'MainRole': {'Name': '备份角色'}, 'Roles': {}, 'Rnds': {}}
+            for inner_key in keytables.IOS_BACKUP_INNER_KEY_CANDIDATES:
+                content = savefmt.build_new(data, '%08d' % version, inner_key, outer_key)
+                decoded, meta = savefmt.unwrap_new(content, outer_key, 'ios')
+                self.assertEqual(decoded, data)
+                self.assertEqual(meta['inner_key'], inner_key)
+
     def test_encrypted_backup_flow_derives_key_and_decodes_database(self):
         account = 'test-account-12345'
         device_uuid = '01234567-89ab-cdef-0123-456789abcdef'
@@ -293,7 +311,8 @@ class IOSBackupTests(unittest.TestCase):
         expected = {'DBVersion': 73672, 'ServerID': 25, 'EncryptID': account,
                     'MainRole': {'Name': '备份角色'}, 'Roles': {}, 'Rnds': {}}
         outer_key = derive_outer_key(account, device_uuid)
-        content = savefmt.build_new(expected, '00073672', 'a' * 16, outer_key)
+        fallback_inner_key = keytables.IOS_BACKUP_INNER_KEY_CANDIDATES[0]
+        content = savefmt.build_new(expected, '00073672', fallback_inner_key, outer_key)
         save_id = hashlib.md5(account.encode()).hexdigest()
 
         class Cursor:
@@ -342,24 +361,14 @@ class IOSBackupTests(unittest.TestCase):
             (root / 'Manifest.db').write_bytes(b'present')
             db_path = Path(temp) / 'source.db'
             sqlitedb.write_save(str(db_path), save_id, content, '{}')
-            fake_result = SimpleNamespace(data=expected, server='25', version='00073672',
-                                          kind='db')
-            def decode_for_account(path, runtime='ios', outer_key=None, account=None):
-                if outer_key != outer_key_expected:
-                    raise ValueError('wrong account')
-                return fake_result
-
-            outer_key_expected = outer_key
             with patch('yyjh.ios_backup._library', return_value=(
-                    FakeBackup, BackupError, BackupError, BackupError)), \
-                 patch('yyjh.localdb.decrypt.decode_db', side_effect=decode_for_account) as decode:
+                    FakeBackup, BackupError, BackupError, BackupError)):
                 result = extract_and_decode(root, 'backup-password')
 
         self.assertEqual(result.data, expected)
         self.assertEqual(result.kind, 'ios-backup')
-        self.assertEqual(decode.call_count, 1)
-        self.assertEqual(decode.call_args.kwargs['outer_key'], outer_key)
-        self.assertEqual(decode.call_args.kwargs['account'], account)
+        self.assertEqual(result.version, '00073672')
+        self.assertEqual(result.inner_key, fallback_inner_key)
 
 
 if __name__ == '__main__':
