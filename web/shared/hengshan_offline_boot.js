@@ -39,7 +39,13 @@
         var state = null;
         window.HengshanShopState = Object.freeze({
             loadCandidates: function (list, shopState) {
-                candidates = (list || []).slice();
+                candidates = (list || []).map(function (student) {
+                    var current = Object.assign({}, student);
+                    /* TempStudent 是当前店内批次，不应带未来预测的日期标签。 */
+                    delete current.shopDay;
+                    if (current.source === 'shop-preview') current.source = 'shop';
+                    return current;
+                });
                 state = shopState || null;
             },
             getBackpackStudents: function () { return candidates.slice(); },

@@ -51,7 +51,13 @@
                 list = window.HengshanShopState.getBackpackStudents() || [];
             }
         } catch (error) { list = []; }
-        return list;
+        /* 当前存档批次永远是“今天店内”，不能继承预测批次的日期标签。 */
+        return list.map(function (student) {
+            var current = Object.assign({}, student);
+            delete current.shopDay;
+            if (current.source === 'shop-preview') current.source = 'shop';
+            return current;
+        });
     }
 
     function getShopState() {
@@ -109,24 +115,23 @@
         merged.exp = Math.max(0, Number(student.exp) || 0);
         merged.talents = ((student.talents) || []).map(Number).filter(function (id) { return id > 0; });
         if (day) merged.shopDay = day;
+        else delete merged.shopDay;
         return merged;
     }
 
-    function normalizeRefreshResult(raw, fallbackState) {
+    function normalizeRefreshResult(raw) {
         var students = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.students) ? raw.students : []);
         var returnedState = raw && !Array.isArray(raw) && (raw.nextState || raw.next_state || raw.state);
         var seed = Number(returnedState && returnedState.seed);
         if (!(seed > 0)) seed = Number(raw && !Array.isArray(raw) && (raw.nextSeed || raw.next_seed || raw.seed));
-        /* 商店候选在刷新时共用刷新后的占位种子；旧内核只返回候选数组时以此继续推演。 */
-        if (!(seed > 0) && students.length) seed = Number(students[0] && students[0].seed);
+        /* 候选人的 seed 是个人洗脉种子，不能拿来冒充下一天的商店种子。 */
         return {
             students: students,
             state: {
-                seed: seed > 0 ? seed : Number(fallbackState && fallbackState.seed),
+                seed: seed > 0 ? seed : 0,
                 refreshes: 0,
                 npc: (returnedState && returnedState.npc)
                     || (raw && !Array.isArray(raw) && raw.npc)
-                    || (fallbackState && fallbackState.npc)
                     || {}
             }
         };
@@ -148,12 +153,13 @@
                     npc: state.npc
                 });
             } catch (error) { break; }
-            var normalized = normalizeRefreshResult(raw, state);
-            if (!normalized.students.length || !(Number(normalized.state.seed) > 0)) break;
+            var normalized = normalizeRefreshResult(raw);
+            if (!normalized.students.length) break;
             normalized.students.forEach(function (student, index) {
                 var prepared = withTemplate(student, index, day);
                 if (prepared) result.push(prepared);
             });
+            if (!(Number(normalized.state.seed) > 0)) break;
             state = normalized.state;
         }
         return result;
