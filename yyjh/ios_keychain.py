@@ -152,9 +152,15 @@ def _unwrap_item(item, class_keys):
     class_key = class_keys.get(protection_class)
     if not class_key:
         return None
-    file_key = utils.aes_unwrap(
-        key_encryption_key=class_key,
-        wrapped_key=value[12:12 + wrapped_len])
+    try:
+        file_key = utils.aes_unwrap(
+            key_encryption_key=class_key,
+            wrapped_key=value[12:12 + wrapped_len])
+    except (ValueError, KeyError, TypeError):
+        # A keychain plist contains records for many apps and protection
+        # classes. A non-matching class key fails RFC3394 integrity; that is
+        # expected while scanning, not a reason to abort the backup import.
+        return None
     if not file_key:
         return None
     plain = _apple_gcm_open(file_key, value[12 + wrapped_len:])

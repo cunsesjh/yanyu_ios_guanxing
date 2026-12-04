@@ -88,6 +88,26 @@ class IOSBackupTests(unittest.TestCase):
         damaged = value[:-1] + bytes([value[-1] ^ 1])
         self.assertIsNone(_apple_gcm_open(item_key, damaged[12 + len(wrapped):]))
 
+    def test_unrelated_keychain_item_with_other_class_key_is_skipped(self):
+        target_class_key = b'c' * 32
+        other_class_key = b'x' * 32
+        item_key = b'i' * 16
+        device_uuid = '01234567-89ab-cdef-0123-456789abcdef'
+        der = _der(0x31, _der(0x30, _der(0x0c, b'UUID') +
+                              _der(0x0c, device_uuid.encode('ascii'))))
+
+        def record(class_key, protection_class, service, plaintext):
+            wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
+            encrypted = _seal_empty_nonce_gcm(item_key, plaintext)
+            data = struct.pack('<III', 3, protection_class, len(wrapped)) + wrapped + encrypted
+            return {'svce': service, 'v_Data': data}
+
+        keychain = {'genp': [
+            record(other_class_key, 2, 'unrelated.service', b'unrelated'),
+            record(target_class_key, 1, SERVICE, der),
+        ]}
+        self.assertEqual(device_value_from_keychain(keychain, {1: target_class_key}), device_uuid)
+
     def test_outer_key_derivation_matches_extraction_tool_formula(self):
         account = '12345678901'
         device = '01234567-89ab-cdef-0123-456789abcdef'
