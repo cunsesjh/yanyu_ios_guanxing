@@ -78,31 +78,45 @@ def _gf_mul_test(left, right):
 
 
 class IOSBackupTests(unittest.TestCase):
-    def test_account_parser_finds_all_cocos_account_ids_in_preferences(self):
-        values = {'opaqueFieldV2': ['account-id-1', 'account-id-2'],
-                  'displayName': '玩家角色名'}
+    def test_account_parser_reads_only_myuseserver_ids(self):
+        values = [{'id': 'account-id-1'}, {'id': 'account-id-2'},
+                  {'uid': 'not-an-account'}, {'id': ''}]
         encoded = base64.b64encode(json.dumps(values).encode()).decode()
         preference = f'<string name="myuseserver">{encoded}</string>'.encode()
 
         class Cursor:
             def execute(self, *_args):
-                return [('prefs', 'game-domain', b'plist metadata')]
+                self.args = _args
+                return [('prefs', 'AppDomain-com.lanjing.yanyu.appstore',
+                         'Library/Preferences/com.lanjing.yanyu.appstore.plist',
+                         b'plist metadata')]
 
             def __enter__(self): return self
             def __exit__(self, *_args): return False
 
         class Backup:
-            def manifest_db_cursor(self): return Cursor()
+            def manifest_db_cursor(self):
+                self.cursor = Cursor()
+                return self.cursor
             def _decrypt_inner_file(self, **_kwargs): return preference
 
-        self.assertEqual(_account_cores_from_backup(Backup()), ['account-id-1', 'account-id-2'])
+        backup = Backup()
+        self.assertEqual(_account_cores_from_backup(backup), ['account-id-1', 'account-id-2'])
+        self.assertEqual(backup.cursor.args[1], (
+            'Library/Preferences/com.lanjing.yanyu.appstore.plist',
+            'AppDomain-com.lanjing.yanyu.appstore'))
 
-    def test_account_parser_reads_direct_cocos_string_values(self):
-        preference = b'<string name="account_id">0123456789abcdef</string>'
+    def test_account_parser_reads_myuseserver_from_binary_plist(self):
+        account_list = [{'id': '0123456789abcdef'}]
+        preference = plistlib.dumps({
+            'myuseserver': base64.b64encode(json.dumps(account_list).encode()).decode()
+        }, fmt=plistlib.FMT_BINARY)
 
         class Cursor:
             def execute(self, *_args):
-                return [('prefs', 'game-domain', b'plist metadata')]
+                return [('prefs', 'AppDomain-com.lanjing.yanyu.appstore',
+                         'Library/Preferences/com.lanjing.yanyu.appstore.plist',
+                         b'plist metadata')]
             def __enter__(self): return self
             def __exit__(self, *_args): return False
 
@@ -111,6 +125,27 @@ class IOSBackupTests(unittest.TestCase):
             def _decrypt_inner_file(self, **_kwargs): return preference
 
         self.assertEqual(_account_cores_from_backup(Backup()), ['0123456789abcdef'])
+
+    def test_account_parser_ignores_other_preference_and_json_files(self):
+        class Cursor:
+            def execute(self, *_args):
+                self.args = _args
+                return []
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+
+        class Backup:
+            def manifest_db_cursor(self):
+                self.cursor = Cursor()
+                return self.cursor
+            def _decrypt_inner_file(self, **_kwargs):
+                raise AssertionError('non-target files must not be decrypted')
+
+        backup = Backup()
+        self.assertEqual(_account_cores_from_backup(backup), [])
+        self.assertEqual(backup.cursor.args[1], (
+            'Library/Preferences/com.lanjing.yanyu.appstore.plist',
+            'AppDomain-com.lanjing.yanyu.appstore'))
 
     def test_keyed_archive_uid_references_are_expanded(self):
         archived = {

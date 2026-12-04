@@ -18,7 +18,7 @@ from pathlib import Path
 
 YANYU_DOMAIN = "AppDomain-com.lanjing.yanyu.appstore"
 YANYU_PATH = "Documents/%/server%/dat.db"
-YANYU_PREFS_PATH = "Library/Preferences/Cocos2dxPrefsFile.xml"
+YANYU_PREFS_PATH = "Library/Preferences/com.lanjing.yanyu.appstore.plist"
 
 
 class BackupDependencyError(RuntimeError):
@@ -181,72 +181,76 @@ def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=
 
 
 def _account_cores_from_backup(backup, diagnostic=lambda text: None):
-    """Read all account cores from the game's backed-up preferences."""
+    """Read account cores from the exact preference used by the game/tool.
+
+    The extraction tool reads only ``myuseserver`` from the game's appstore
+    preferences. Scanning arbitrary strings (especially gameversion.json)
+    creates thousands of false account candidates and can associate unrelated
+    rows with a backup. Keep this intentionally narrow and accept only ``id``
+    values from that field.
+    """
     found = []
     with backup.manifest_db_cursor() as cursor:
         rows = list(cursor.execute(
             "SELECT fileID, domain, relativePath, file FROM Files "
-            "WHERE (relativePath LIKE ? OR relativePath LIKE ? "
-            "OR relativePath LIKE ? OR relativePath LIKE ? "
-            "OR relativePath LIKE ?) AND domain LIKE ? AND flags=1",
-            ('%Preferences%', '%prefs%', '%.xml', '%.plist', '%.json',
-             '%lanjing.yanyu%')))
+            "WHERE relativePath = ? AND domain = ? AND flags=1",
+            (YANYU_PREFS_PATH, YANYU_DOMAIN)))
     for row in rows:
         if len(row) == 4:
             file_id, _domain, relative_path, file_blob = row
         else:
             file_id, _domain, file_blob = row
             relative_path = ''
-        if relative_path.lower().endswith('dat.db'):
-            continue
-        diagnostic(f'偏好候选文件：{relative_path or "(未知路径)"}')
+        diagnostic(f'读取游戏账号偏好：{relative_path or YANYU_PREFS_PATH}')
         raw = backup._decrypt_inner_file(file_id=file_id, file_bplist=file_blob)
         if not raw:
             continue
-        payloads = []
-        # Cocos preferences normally store a base64 JSON list, but the key
-        # and wrapper changed between iOS releases. Inspect only preference
-        # files belonging to the game and accept XML/plist/JSON variants.
-        for match in re.finditer(rb'>([A-Za-z0-9+/=_-]{12,})<', raw):
-            token = match.group(1)
-            for decoder in (base64.b64decode, base64.urlsafe_b64decode):
-                try:
-                    padded = token + b'=' * (-len(token) % 4)
-                    decoded = (decoder(padded, validate=False)
-                               if decoder is base64.b64decode else decoder(padded))
-                    if decoded.startswith((b'{', b'[')):
-                        payloads.append(json.loads(decoded.decode('utf-8')))
-                        break
-                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
-                    pass
-        # Cocos2dxPrefsFile.xml is not always a standards-compliant plist.
-        # Capture direct named string values as well as embedded JSON blobs.
-        for match in re.finditer(
-                rb'<(?:string|integer)\s+name=["\']([^"\']+)["\'][^>]*>'
-                rb'([^<]{8,})</(?:string|integer)>', raw, re.I):
-            try:
-                key = match.group(1).decode('utf-8', 'ignore')
-                value = match.group(2).decode('utf-8', 'ignore').strip()
-            except UnicodeError:
-                continue
-            if value:
-                payloads.append({key: value})
+        value = None
         try:
-            payloads.append(json.loads(raw.decode('utf-8')))
-        except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
-            pass
-        try:
-            parsed = plistlib.loads(raw)
-            payloads.append(_expand_keyed_archive(parsed))
+            prefs = plistlib.loads(raw)
+            if isinstance(prefs, dict):
+                value = prefs.get('myuseserver')
         except (ValueError, plistlib.InvalidFileException, TypeError):
-            pass
-        for payload in payloads:
-            for value in _account_values(payload):
-                if value not in found:
-                    found.append(value)
-        diagnostic(f'偏好文件解析完成：{relative_path or "(未知路径)"}；解析出候选数={len(found)}')
-    diagnostic(f'账号标识扫描结束：偏好候选文件数={len(rows)}；候选账号数={len(found)}')
+            # Cocos2dxPrefsFile-style XML is not always a valid plist. Match
+            # only the exact key; do not decode arbitrary XML strings.
+            match = re.search(
+                rb'<(?:string|data)\s+name=["\']myuseserver["\'][^>]*>'
+                rb'([^<]*)</(?:string|data)>', raw, re.I)
+            if match:
+                value = match.group(1).decode('utf-8', 'ignore').strip()
+        accounts = _myuseserver_accounts(value)
+        for account in accounts:
+            if account not in found:
+                found.append(account)
+        diagnostic(f'游戏账号偏好解析完成：发现账号数={len(accounts)}')
+    diagnostic(f'账号标识扫描结束：精确偏好文件数={len(rows)}；候选账号数={len(found)}')
     return found
+
+
+def _myuseserver_accounts(value):
+    """Decode the extraction tool's myuseserver representation."""
+    if isinstance(value, str):
+        raw = value.encode('utf-8')
+        try:
+            raw = base64.b64decode(raw + b'=' * (-len(raw) % 4), validate=False)
+        except (ValueError, TypeError):
+            return []
+        try:
+            value = json.loads(raw.decode('utf-8'))
+        except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+            return []
+    if not isinstance(value, list):
+        return []
+    accounts = []
+    for entry in value:
+        if not isinstance(entry, dict):
+            continue
+        account = entry.get('id')
+        if isinstance(account, (str, int)):
+            account = str(account).strip()
+            if account and account not in accounts:
+                accounts.append(account)
+    return accounts
 
 
 def _account_values(payload):
