@@ -196,10 +196,50 @@ def device_value_from_keychain(keychain, class_keys, service=SERVICE):
         record = _unwrap_item(item, class_keys)
         if record:
             for value in record.values():
-                match = _UUID_RE.search(_text(value).encode('utf-8'))
-                if match:
-                    return match.group(0).decode('ascii')
+                device_value = _device_uuid_from_value(value)
+                if device_value:
+                    return device_value
     return None
+
+
+def _device_uuid_from_value(value):
+    """Find a UUID in one decrypted keychain value, including nested plist data."""
+    import plistlib
+    if isinstance(value, str) and value.startswith('hex:'):
+        try:
+            value = bytes.fromhex(value[4:])
+        except ValueError:
+            return None
+    if isinstance(value, (bytes, bytearray)):
+        raw = bytes(value)
+        if raw.startswith(b'bplist00'):
+            try:
+                parsed = plistlib.loads(raw)
+            except (ValueError, plistlib.InvalidFileException):
+                return None
+            objects = parsed.get('$objects', []) if isinstance(parsed, dict) else []
+            for item in objects:
+                for text in _nested_text_values(item):
+                    match = _UUID_RE.search(text.encode('utf-8'))
+                    if match:
+                        return match.group(0).decode('ascii')
+        match = _UUID_RE.search(raw)
+        return match.group(0).decode('ascii') if match else None
+    match = _UUID_RE.search(_text(value).encode('utf-8'))
+    return match.group(0).decode('ascii') if match else None
+
+
+def _nested_text_values(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (bytes, bytearray)):
+        yield bytes(value).decode('utf-8', 'ignore')
+    elif isinstance(value, dict):
+        for child in value.values():
+            yield from _nested_text_values(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            yield from _nested_text_values(child)
 
 
 def device_value_from_backup(backup, service=SERVICE):
@@ -227,10 +267,8 @@ def device_value_from_backup(backup, service=SERVICE):
             value = device_value_from_keychain(keychain, backup.keybag.classes_keys, service=service)
             if value:
                 return value
-        # Some tools export a flattened/text form instead of the plist.
-        match = _UUID_RE.search(raw)
-        if match:
-            return match.group(0).decode('ascii')
+        # Never search the whole keychain blob for an arbitrary UUID: it may
+        # belong to another app/item and would derive a plausible but wrong key.
     return None
 
 

@@ -176,6 +176,22 @@ class IOSBackupTests(unittest.TestCase):
         ]}
         self.assertEqual(device_value_from_keychain(keychain, {1: target_class_key}), device_uuid)
 
+    def test_device_uuid_can_be_nested_in_exact_service_keychain_plist_value(self):
+        class_key = b'c' * 32
+        item_key = b'i' * 16
+        device_uuid = 'fedcba98-7654-3210-fedc-ba9876543210'
+        nested_plist = plistlib.dumps(
+            {'$objects': ['$null', device_uuid], '$top': {'root': plistlib.UID(1)}},
+            fmt=plistlib.FMT_BINARY)
+        der = _der(0x31, _der(0x30, _der(0x0c, b'wrapped-value') +
+                              _der(0x04, nested_plist)))
+        wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
+        encrypted = _seal_empty_nonce_gcm(item_key, der)
+        value = struct.pack('<III', 3, 1, len(wrapped)) + wrapped + encrypted
+        keychain = {'genp': [{'svce': SERVICE, 'v_Data': value}]}
+
+        self.assertEqual(device_value_from_keychain(keychain, {1: class_key}), device_uuid)
+
     def test_outer_key_derivation_matches_extraction_tool_formula(self):
         account = '12345678901'
         device = '01234567-89ab-cdef-0123-456789abcdef'
