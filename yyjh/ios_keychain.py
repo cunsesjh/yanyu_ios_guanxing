@@ -30,6 +30,23 @@ def _apple_gcm_open(key, blob):
         return None
     try:
         from Crypto.Cipher import AES
+        # Older backup keychain records use an all-zero nonce.  Newer iOS
+        # records prepend the standard 12-byte GCM nonce to the ciphertext.
+        nonces = [(None, bytes(blob))]
+        if len(blob) >= 29:
+            nonces.insert(0, (bytes(blob[:12]), bytes(blob[12:])))
+        for nonce, encrypted in nonces:
+            plain = _apple_gcm_open_once(key, encrypted, nonce)
+            if plain is not None:
+                return plain
+        return None
+    except Exception:
+        return None
+
+
+def _apple_gcm_open_once(key, blob, nonce):
+    try:
+        from Crypto.Cipher import AES
         aes = AES.new(bytes(key), AES.MODE_ECB)
         ciphertext, tag = bytes(blob[:-16]), bytes(blob[-16:])
         h_value = int.from_bytes(aes.encrypt(bytes(16)), 'big')
@@ -39,12 +56,16 @@ def _apple_gcm_open(key, blob):
             state = _gf_mul(state ^ int.from_bytes(block, 'big'), h_value)
         length_block = (len(ciphertext) * 8).to_bytes(8, 'big')
         state = _gf_mul(state ^ int.from_bytes(b'\0' * 8 + length_block, 'big'), h_value)
-        expected_tag = (int.from_bytes(aes.encrypt(bytes(16)), 'big') ^ state).to_bytes(16, 'big')
+        j0 = nonce + b'\0\0\0\1' if nonce is not None else bytes(16)
+        expected_tag = (int.from_bytes(aes.encrypt(j0), 'big') ^ state).to_bytes(16, 'big')
         if not hmac.compare_digest(expected_tag, tag):
             return None
         plain = bytearray()
         for offset in range(0, len(ciphertext), 16):
-            counter = (1 + offset // 16).to_bytes(16, 'big')
+            if nonce is not None:
+                counter = nonce + (2 + offset // 16).to_bytes(4, 'big')
+            else:
+                counter = (1 + offset // 16).to_bytes(16, 'big')
             stream = aes.encrypt(counter)
             plain.extend(a ^ b for a, b in zip(ciphertext[offset:offset + 16], stream))
         return bytes(plain)
@@ -151,8 +172,20 @@ def _items(keychain):
 
 def device_value_from_keychain(keychain, class_keys, service=SERVICE):
     """Return the UUID stored under the game's keychain service."""
-    for item in _items(keychain):
-        if _text(item.get('svce') or item.get('service')) != service:
+    items = list(_items(keychain))
+    # Prefer the known service, but do not require it: iOS and extraction
+    # tools have changed the service/agrp names across releases.
+    items.sort(key=lambda item: 0 if _text(item.get('svce') or item.get('service')) == service else 1)
+    for item in items:
+        item_service = _text(item.get('svce') or item.get('service'))
+        if service and item_service == service:
+            pass
+        elif service and item_service and 'yanyu' not in item_service.lower() and 'lanjing' not in item_service.lower():
+            # Still inspect records without a service name; skip unrelated
+            # records that clearly belong to another application.
+            if not item.get('v_Data'):
+                continue
+        if not isinstance(item, dict):
             continue
         record = _unwrap_item(item, class_keys)
         if record:
@@ -164,21 +197,34 @@ def device_value_from_keychain(keychain, class_keys, service=SERVICE):
 
 
 def device_value_from_backup(backup, service=SERVICE):
-    """Read and decrypt keychain-backup.plist using an unlocked backup."""
+    """Read and decrypt keychain records using an unlocked backup."""
     import plistlib
     with backup.manifest_db_cursor() as cursor:
         rows = list(cursor.execute(
-            "SELECT fileID, file FROM Files "
-            "WHERE relativePath LIKE '%keychain-backup.plist%' AND flags=1"))
-    for file_id, file_blob in rows:
+            "SELECT fileID, domain, relativePath, file FROM Files "
+            "WHERE (relativePath LIKE '%keychain%' OR domain LIKE '%keychain%') "
+            "AND flags=1"))
+    for row in rows:
+        if len(row) == 4:
+            file_id, domain, relative_path, file_blob = row
+        else:  # compatibility with older backup wrapper test doubles
+            file_id, file_blob = row[0], row[-1]
+            domain, relative_path = '', ''
         raw = backup._decrypt_inner_file(file_id=file_id, file_bplist=file_blob)
-        if not raw or not raw.startswith(b'bplist00'):
+        if not raw:
             continue
-        keychain = plistlib.loads(raw)
-        value = device_value_from_keychain(
-            keychain, backup.keybag.classes_keys, service=service)
-        if value:
-            return value
+        try:
+            keychain = plistlib.loads(raw) if raw.startswith(b'bplist00') else None
+        except (ValueError, plistlib.InvalidFileException):
+            keychain = None
+        if isinstance(keychain, dict):
+            value = device_value_from_keychain(keychain, backup.keybag.classes_keys, service=service)
+            if value:
+                return value
+        # Some tools export a flattened/text form instead of the plist.
+        match = _UUID_RE.search(raw)
+        if match:
+            return match.group(0).decode('ascii')
     return None
 
 

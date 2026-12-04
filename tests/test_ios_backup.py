@@ -124,7 +124,7 @@ class IOSBackupTests(unittest.TestCase):
 
         class Cursor:
             def execute(self, query, parameters=()):
-                if 'keychain-backup.plist' in query:
+                if 'keychain' in query:
                     self.rows = [('keychain', b'keychain metadata')]
                 else:
                     self.rows = [('prefs', 'AppDomain-com.lanjing.yanyu.appstore', b'prefs metadata')]
