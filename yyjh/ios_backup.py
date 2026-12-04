@@ -7,12 +7,16 @@ is never copied or walked.
 from __future__ import annotations
 
 import os
+import base64
+import json
+import re
 import tempfile
 from pathlib import Path
 
 
 YANYU_DOMAIN = "AppDomain-com.lanjing.yanyu.appstore"
 YANYU_PATH = "Documents/%/server%/dat.db"
+YANYU_PREFS_PATH = "Library/Preferences/Cocos2dxPrefsFile.xml"
 
 
 class BackupDependencyError(RuntimeError):
@@ -82,21 +86,76 @@ def extract_dat_dbs(backup_dir, password, progress=lambda text: None):
 def extract_and_decode(backup_dir, password, runtime='ios', progress=lambda text: None):
     """Extract candidate databases and decode the first complete save."""
     from .localdb.decrypt import decode_db
+    from .ios_keychain import derive_outer_key, device_value_from_backup
 
-    candidates = extract_dat_dbs(backup_dir, password, progress)
-    failures = []
-    with tempfile.TemporaryDirectory(prefix='guanxing-ios-backup-') as temp:
-        for index, (name, raw) in enumerate(candidates, 1):
-            path = os.path.join(temp, f'dat-{index}.db')
-            with open(path, 'wb') as stream:
-                stream.write(raw)
-            try:
-                progress(f'正在解析第 {index}/{len(candidates)} 个存档…')
-                result = decode_db(path, runtime=runtime)
-                result.source = f'{backup_dir}::{name}'
-                result.kind = 'ios-backup'
-                return result
-            except Exception as exc:  # keep trying another server/account entry
-                failures.append(str(exc))
-    detail = failures[-1] if failures else '没有可解析的 dat.db'
-    raise ValueError('已找到烟雨江湖 dat.db，但无法解码：' + detail)
+    # Keep one unlocked backup open so the keychain and dat.db use the same
+    # decrypted Manifest index and keybag. This avoids re-running PBKDF2.
+    root = _validate_root(backup_dir)
+    EncryptedBackup, not_encrypted, bad_password, not_backup = _library()
+    backup = None
+    try:
+        progress('正在校验备份密码、解密备份索引…')
+        backup = EncryptedBackup(backup_directory=str(root), passphrase=password)
+        backup.test_decryption()
+        progress('正在从备份钥匙串提取装置值和账号标识…')
+        device_value = device_value_from_backup(backup)
+        if not device_value:
+            raise ValueError('备份钥匙串中没有找到烟雨江湖装置值。')
+        account_core = _account_core_from_backup(backup)
+        if not account_core:
+            raise ValueError('备份中没有找到烟雨江湖账号标识，无法派生外层密钥。')
+        progress('装置值提取成功，正在解码烟雨江湖存档…')
+        rows = list(backup._get_manifest_rows_generator(
+            relative_paths_like=YANYU_PATH, domain_like=YANYU_DOMAIN, flags=1))
+        if not rows:
+            raise FileNotFoundError('备份中没有找到烟雨江湖 dat.db。')
+        failures = []
+        with tempfile.TemporaryDirectory(prefix='guanxing-ios-backup-') as temp:
+            for index, (file_id, domain, relative_path, _meta) in enumerate(rows, 1):
+                raw = backup._decrypt_inner_file(
+                    file_id=file_id,
+                    file_bplist=backup._file_metadata_from_manifest(
+                        relative_path, domain)[1])
+                path = os.path.join(temp, f'dat-{index}.db')
+                with open(path, 'wb') as stream:
+                    stream.write(raw)
+                try:
+                    outer_key = derive_outer_key(account_core, device_value)
+                    progress(f'正在解析第 {index}/{len(rows)} 个存档…')
+                    result = decode_db(path, runtime=runtime, outer_key=outer_key)
+                    result.source = f'{backup_dir}::{domain}/{relative_path}'
+                    result.kind = 'ios-backup'
+                    return result
+                except Exception as exc:
+                    failures.append(str(exc))
+        raise ValueError('已找到烟雨江湖 dat.db，但无法解码：' +
+                         (failures[-1] if failures else '没有可解析的 dat.db'))
+    finally:
+        if backup is not None:
+            backup._cleanup()
+
+
+def _account_core_from_backup(backup):
+    """Read the account core from the game's backed-up preferences."""
+    with backup.manifest_db_cursor() as cursor:
+        rows = list(cursor.execute(
+            "SELECT fileID, domain, file FROM Files "
+            "WHERE relativePath = ? AND domain LIKE ? AND flags=1",
+            (YANYU_PREFS_PATH, YANYU_DOMAIN)))
+    for file_id, _domain, file_blob in rows:
+        raw = backup._decrypt_inner_file(file_id=file_id, file_bplist=file_blob)
+        if not raw:
+            continue
+        match = re.search(rb'name="myuseserver">([A-Za-z0-9+/=]+)<', raw)
+        if not match:
+            continue
+        try:
+            decoded = base64.b64decode(match.group(1), validate=True)
+            payload = json.loads(decoded.decode('utf-8'))
+            if isinstance(payload, list) and payload and isinstance(payload[0], dict):
+                value = payload[0].get('id')
+                if value:
+                    return str(value)
+        except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
+            continue
+    return None
