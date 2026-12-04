@@ -66,7 +66,8 @@ def _gf_mul_test(left, right):
 
 class IOSBackupTests(unittest.TestCase):
     def test_account_parser_finds_all_cocos_account_ids_in_preferences(self):
-        values = [{'id': 'area-1'}, {'id': 'area-2'}, {'name': 'no-id'}]
+        values = {'servers': [{'id': 'account-id-1'}, {'accountId': 'account-id-2'}],
+                  'displayName': 'not-an-account-id'}
         encoded = base64.b64encode(json.dumps(values).encode()).decode()
         preference = f'<string name="myuseserver">{encoded}</string>'.encode()
 
@@ -81,7 +82,22 @@ class IOSBackupTests(unittest.TestCase):
             def manifest_db_cursor(self): return Cursor()
             def _decrypt_inner_file(self, **_kwargs): return preference
 
-        self.assertEqual(_account_cores_from_backup(Backup()), ['area-1', 'area-2'])
+        self.assertEqual(_account_cores_from_backup(Backup()), ['account-id-1', 'account-id-2'])
+
+    def test_account_parser_reads_direct_cocos_string_values(self):
+        preference = b'<string name="account_id">0123456789abcdef</string>'
+
+        class Cursor:
+            def execute(self, *_args):
+                return [('prefs', 'game-domain', b'plist metadata')]
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+
+        class Backup:
+            def manifest_db_cursor(self): return Cursor()
+            def _decrypt_inner_file(self, **_kwargs): return preference
+
+        self.assertEqual(_account_cores_from_backup(Backup()), ['0123456789abcdef'])
 
     def test_backup_root_validation_happens_before_crypto(self):
         with tempfile.TemporaryDirectory() as temp:

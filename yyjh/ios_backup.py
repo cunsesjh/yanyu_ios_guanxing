@@ -92,7 +92,8 @@ def extract_and_decode(backup_dir, password, runtime='ios', progress=lambda text
     return candidates[0]['result']
 
 
-def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=lambda text: None):
+def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=lambda text: None,
+                                 diagnostic=lambda text: None):
     """Decode every account/save found in an encrypted iPhone backup."""
     from .localdb.decrypt import decode_db
     from .ios_keychain import derive_outer_key, device_value_from_backup
@@ -110,7 +111,7 @@ def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=
         device_value = device_value_from_backup(backup)
         if not device_value:
             raise ValueError('备份钥匙串中没有找到烟雨江湖装置值。')
-        account_cores = _account_cores_from_backup(backup)
+        account_cores = _account_cores_from_backup(backup, diagnostic=diagnostic)
         if not account_cores:
             raise ValueError('备份中没有找到烟雨江湖账号标识，无法派生外层密钥。')
         progress('装置值提取成功，正在解码烟雨江湖存档…')
@@ -158,16 +159,26 @@ def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=
             backup._cleanup()
 
 
-def _account_cores_from_backup(backup):
+def _account_cores_from_backup(backup, diagnostic=lambda text: None):
     """Read all account cores from the game's backed-up preferences."""
     found = []
     with backup.manifest_db_cursor() as cursor:
         rows = list(cursor.execute(
-            "SELECT fileID, domain, file FROM Files "
-            "WHERE (relativePath LIKE ? OR relativePath LIKE ?) "
-            "AND domain LIKE ? AND flags=1",
-            ('%Preferences%', '%prefs%', YANYU_DOMAIN)))
-    for file_id, _domain, file_blob in rows:
+            "SELECT fileID, domain, relativePath, file FROM Files "
+            "WHERE (relativePath LIKE ? OR relativePath LIKE ? "
+            "OR relativePath LIKE ? OR relativePath LIKE ? "
+            "OR relativePath LIKE ?) AND domain LIKE ? AND flags=1",
+            ('%Preferences%', '%prefs%', '%.xml', '%.plist', '%.json',
+             '%lanjing.yanyu%')))
+    for row in rows:
+        if len(row) == 4:
+            file_id, _domain, relative_path, file_blob = row
+        else:
+            file_id, _domain, file_blob = row
+            relative_path = ''
+        if relative_path.lower().endswith('dat.db'):
+            continue
+        diagnostic(f'偏好候选文件：{relative_path or "(未知路径)"}')
         raw = backup._decrypt_inner_file(file_id=file_id, file_bplist=file_blob)
         if not raw:
             continue
@@ -187,6 +198,18 @@ def _account_cores_from_backup(backup):
                         break
                 except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
                     pass
+        # Cocos2dxPrefsFile.xml is not always a standards-compliant plist.
+        # Capture direct named string values as well as embedded JSON blobs.
+        for match in re.finditer(
+                rb'<(?:string|integer)\s+name=["\']([^"\']+)["\'][^>]*>'
+                rb'([^<]{8,})</(?:string|integer)>', raw, re.I):
+            try:
+                key = match.group(1).decode('utf-8', 'ignore')
+                value = match.group(2).decode('utf-8', 'ignore').strip()
+            except UnicodeError:
+                continue
+            if value:
+                payloads.append({key: value})
         try:
             payloads.append(json.loads(raw.decode('utf-8')))
         except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
@@ -197,13 +220,36 @@ def _account_cores_from_backup(backup):
         except (ValueError, plistlib.InvalidFileException, TypeError):
             pass
         for payload in payloads:
-            entries = payload if isinstance(payload, list) else [payload]
-            for entry in entries:
-                if isinstance(entry, dict) and entry.get('id'):
-                    value = str(entry['id'])
-                    if value not in found:
-                        found.append(value)
+            for value in _account_values(payload):
+                if value not in found:
+                    found.append(value)
+        diagnostic(f'偏好文件解析完成：{relative_path or "(未知路径)"}；解析出候选数={len(found)}')
+    diagnostic(f'账号标识扫描结束：偏好候选文件数={len(rows)}；候选账号数={len(found)}')
     return found
+
+
+def _account_values(payload):
+    """Find possible account cores in nested Cocos preference structures."""
+    account_keys = {
+        'id', 'account', 'accountid', 'userid', 'uid', 'encryptid',
+        'usercore', 'accountcore',
+    }
+    values = []
+    stack = [payload]
+    while stack:
+        current = stack.pop(0)
+        if isinstance(current, dict):
+            for key, value in current.items():
+                normalized = re.sub(r'[^a-z0-9]', '', str(key).lower())
+                if normalized in account_keys and isinstance(value, (str, int)):
+                    candidate = str(value).strip()
+                    if len(candidate) >= 8 and candidate not in values:
+                        values.append(candidate)
+                elif isinstance(value, (dict, list)):
+                    stack.append(value)
+        elif isinstance(current, list):
+            stack.extend(current)
+    return values
 
 
 def _account_core_from_backup(backup):

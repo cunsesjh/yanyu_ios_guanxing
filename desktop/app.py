@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+from datetime import datetime
 
 from PySide6.QtCore import Qt, QThread, Signal, QUrl, QTimer, QStandardPaths, QProcess
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QPainter, QPixmap
@@ -185,14 +186,28 @@ class IOSBackupThread(QThread):
         self.password = password
 
     def run(self):
+        def diagnostic(message):
+            # Safe diagnostics only: no backup password, account IDs, device
+            # UUIDs, save payloads, or decrypted database content.
+            try:
+                log_path = Path(self.store.root) / 'ios-backup.log'
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                with log_path.open('a', encoding='utf-8') as stream:
+                    stream.write(f'{datetime.now().astimezone().isoformat(timespec="seconds")} {message}\n')
+            except OSError:
+                pass
+
         try:
             from yyjh.ios_backup import extract_and_decode_candidates
             candidates = extract_and_decode_candidates(
-                self.backup_dir, self.password, progress=self.progress.emit)
+                self.backup_dir, self.password, progress=self.progress.emit,
+                diagnostic=diagnostic)
             self.completed.emit({'candidates': candidates, 'session': None})
         except (ValueError, OSError, RuntimeError) as error:
+            diagnostic(f'备份提取失败：{type(error).__name__}')
             self.failed.emit(str(error))
         except Exception:
+            diagnostic('备份提取失败：未处理异常（详细信息已隐藏）')
             self.failed.emit('iPhone 备份提取失败，请确认备份密码和目录格式。')
         finally:
             self.password = ''
