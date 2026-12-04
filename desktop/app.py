@@ -509,7 +509,7 @@ class MainWindow(QMainWindow):
             self.session_label.setText('当前存档没有下载会话\n请重新导入该账号 HAR')
 
     def select_file(self):
-        if self.worker:
+        if self.worker or self.ios_backup_worker:
             return
         path, _ = QFileDialog.getOpenFileName(
             self, '选择 HAR 或 dat.json', '',
@@ -557,16 +557,20 @@ class MainWindow(QMainWindow):
         worker.deleteLater()
         self.progress.hide()
         self.update_buttons()
+        if self.closing_after_download:
+            self.close()
 
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls()
-        if (not self.worker and len(urls) == 1 and urls[0].isLocalFile()
+        if (not self.worker and not self.ios_backup_worker
+                and len(urls) == 1 and urls[0].isLocalFile()
                 and urls[0].toLocalFile().lower().endswith(('.har', '.json'))):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
         urls = event.mimeData().urls()
-        if (not self.worker and len(urls) == 1 and urls[0].isLocalFile()
+        if (not self.worker and not self.ios_backup_worker
+                and len(urls) == 1 and urls[0].isLocalFile()
                 and urls[0].toLocalFile().lower().endswith(('.har', '.json'))):
             self.start_download(urls[0].toLocalFile())
             event.acceptProposedAction()
@@ -576,7 +580,7 @@ class MainWindow(QMainWindow):
             self.start_download()
 
     def start_download(self, import_path=None):
-        if self.worker or (not import_path and not self.session):
+        if self.worker or self.ios_backup_worker or (not import_path and not self.session):
             return
         if import_path and not str(import_path).lower().endswith(('.har', '.json')):
             self.show_status('请选择 .har 或 .json 格式的存档文件。', True)
