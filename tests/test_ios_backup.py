@@ -13,6 +13,8 @@ from Crypto.Cipher import AES
 
 from yyjh.ios_backup import (
     _account_cores_from_backup,
+    _account_values,
+    _expand_keyed_archive,
     extract_and_decode,
     extract_and_decode_candidates,
     extract_dat_dbs,
@@ -98,6 +100,33 @@ class IOSBackupTests(unittest.TestCase):
             def _decrypt_inner_file(self, **_kwargs): return preference
 
         self.assertEqual(_account_cores_from_backup(Backup()), ['0123456789abcdef'])
+
+    def test_keyed_archive_uid_references_are_expanded(self):
+        archived = {
+            '$archiver': 'NSKeyedArchiver',
+            '$version': 100000,
+            '$objects': [
+                '$null',
+                {'$class': plistlib.UID(5), 'NS.keys': plistlib.UID(2),
+                 'NS.objects': plistlib.UID(3)},
+                ['myuseserver'],
+                [[{'id': 'archive-account-1'}, {'accountId': 'archive-account-2'}]],
+                'unused',
+                {'$classname': 'NSDictionary', '$classes': ['NSDictionary', 'NSObject']},
+            ],
+            '$top': {'root': plistlib.UID(1)},
+        }
+        expanded = _expand_keyed_archive(archived)
+        self.assertEqual(_account_values(expanded),
+                         ['archive-account-1', 'archive-account-2'])
+
+    def test_plist_data_and_nested_base64_account_list(self):
+        accounts = [{'id': 'binary-account-1'}, {'userId': 'binary-account-2'}]
+        encoded = base64.b64encode(json.dumps(accounts).encode())
+        raw_plist = plistlib.dumps({'myuseserver': encoded}, fmt=plistlib.FMT_BINARY)
+        expanded = _expand_keyed_archive(plistlib.loads(raw_plist))
+        self.assertEqual(_account_values(expanded),
+                         ['binary-account-1', 'binary-account-2'])
 
     def test_backup_root_validation_happens_before_crypto(self):
         with tempfile.TemporaryDirectory() as temp:

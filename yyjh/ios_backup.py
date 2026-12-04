@@ -216,7 +216,7 @@ def _account_cores_from_backup(backup, diagnostic=lambda text: None):
             pass
         try:
             parsed = plistlib.loads(raw)
-            payloads.append(parsed)
+            payloads.append(_expand_keyed_archive(parsed))
         except (ValueError, plistlib.InvalidFileException, TypeError):
             pass
         for payload in payloads:
@@ -234,6 +234,7 @@ def _account_values(payload):
         'id', 'account', 'accountid', 'userid', 'uid', 'encryptid',
         'usercore', 'accountcore',
     }
+    container_keys = {'myuseserver', 'servers', 'accountlist', 'userlist'}
     values = []
     stack = [payload]
     while stack:
@@ -241,15 +242,93 @@ def _account_values(payload):
         if isinstance(current, dict):
             for key, value in current.items():
                 normalized = re.sub(r'[^a-z0-9]', '', str(key).lower())
-                if normalized in account_keys and isinstance(value, (str, int)):
-                    candidate = str(value).strip()
+                if normalized in account_keys and isinstance(value, (str, int, bytes)):
+                    candidate = _scalar_text(value)
                     if len(candidate) >= 8 and candidate not in values:
                         values.append(candidate)
+                elif normalized in container_keys and isinstance(value, (str, bytes)):
+                    nested = _decode_embedded_payload(value)
+                    if nested is not None:
+                        stack.append(nested)
                 elif isinstance(value, (dict, list)):
                     stack.append(value)
+                elif isinstance(value, bytes):
+                    nested = _decode_embedded_payload(value)
+                    if nested is not None:
+                        stack.append(nested)
         elif isinstance(current, list):
             stack.extend(current)
+        elif isinstance(current, bytes):
+            nested = _decode_embedded_payload(current)
+            if nested is not None:
+                stack.append(nested)
     return values
+
+
+def _scalar_text(value):
+    if isinstance(value, bytes):
+        return value.decode('utf-8', 'ignore').strip()
+    return str(value).strip()
+
+
+def _decode_embedded_payload(value):
+    """Decode JSON stored as UTF-8, NSData, or Base64 in preferences."""
+    raw = value.encode('utf-8') if isinstance(value, str) else bytes(value)
+    candidates = [raw]
+    try:
+        decoded = base64.b64decode(raw, validate=True)
+        if decoded != raw:
+            candidates.append(decoded)
+    except (ValueError, TypeError):
+        pass
+    for candidate in candidates:
+        candidate = candidate.strip().lstrip(b'\xef\xbb\xbf')
+        if candidate.startswith((b'{', b'[')):
+            try:
+                return json.loads(candidate.decode('utf-8'))
+            except (ValueError, UnicodeError, json.JSONDecodeError):
+                continue
+    return None
+
+
+def _expand_keyed_archive(payload):
+    """Resolve NSKeyedArchiver UID references in an Apple preference plist."""
+    if not isinstance(payload, dict) or not isinstance(payload.get('$objects'), list):
+        return payload
+    objects = payload['$objects']
+    active = set()
+
+    def resolve(value):
+        if isinstance(value, plistlib.UID):
+            index = value.data
+            if index >= len(objects) or index in active:
+                return None
+            active.add(index)
+            try:
+                return resolve(objects[index])
+            finally:
+                active.remove(index)
+        if isinstance(value, list):
+            return [resolve(item) for item in value]
+        if isinstance(value, dict):
+            # Foundation NSDictionary stores keys and values in parallel UID
+            # arrays; NSArray stores only NS.objects.
+            keys_ref, values_ref = value.get('NS.keys'), value.get('NS.objects')
+            if keys_ref is not None and values_ref is not None:
+                keys, values = resolve(keys_ref), resolve(values_ref)
+                if isinstance(keys, list) and isinstance(values, list):
+                    return {str(key): item for key, item in zip(keys, values)}
+            if 'NS.string' in value:
+                return resolve(value['NS.string'])
+            if 'NS.objects' in value:
+                return resolve(value['NS.objects'])
+            return {key: resolve(item) for key, item in value.items()
+                    if key != '$class'}
+        return value
+
+    top = payload.get('$top') or {}
+    root = top.get('root')
+    return resolve(root) if root is not None else payload
 
 
 def _account_core_from_backup(backup):
