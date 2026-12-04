@@ -132,6 +132,7 @@
                     <button id="btnWashOnce" class="btn btn-wash" type="button">洗髓</button>
                     <button id="btnWashUntilGoldMinusN" class="btn btn-wash-gold btn-wash-until-gold-minus-n" type="button">洗到出紫前 <input id="washUntilGoldMinusNInput" type="number" min="0" max="50" step="1" value="5" class="inline-num-input" /> 次</button>
                     <button id="btnWashUntilGold" class="btn btn-wash-gold" type="button">洗到出紫</button>
+                    <button id="btnWashUndo" class="btn btn-wash-undo" type="button" disabled title="已回到当前角色初始状态">撤回一步</button>
                 </div>
                 <div class="action-custom-row">
                     <div class="custom-wash-group">
@@ -760,7 +761,7 @@
     <script src="../shared/sql-wasm-embed.js"></script>
     <script src="../shared/save_decrypt.js"></script>
     <script src="../shared/archive_state.js"></script>
-    <script src="../shared/simulator.js?v=20261126washfix2"></script>
+    <script src="../shared/simulator.js?v=20261204undo1"></script>
     <script src="../shared/anchor_route_planner.js?v=20261006firstlock1"></script>
     <script src="../shared/anchor_route_worker_bundle.js?v=20261006firstlock1"></script>
     <script src="../shared/anchor_route_ui.js?v=20261006auto5"></script>

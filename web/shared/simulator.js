@@ -37,6 +37,73 @@ var state = {
     bornTalentRC: 0,
 };
 
+const washUndoStack = [];
+const WASH_UNDO_KEYS = [
+    'mode', 'zizhi', 'sex', 'vip', 'seed', 'luckSeed', 'luckSeedInited', 'roleId', 'salt',
+    'talents', 'talLucky', 'dlcMode', 'totalWash', 'totalTalentBars', 'totalPills', 'bagPills',
+    'hasBagPills', 'goldCount', 'pityCount', 'qualityCounts', 'lastPurpleTotalPills',
+    'exchangeCount', 'strGift', 'conGift', 'dexGift', 'intGift', 'roleLevel', 'roleStats',
+    'globalVars', 'saveChannel', 'saveVersion', 'bornTalentRC',
+];
+
+function cloneWashUndoValue(value) {
+    return value == null ? value : JSON.parse(JSON.stringify(value));
+}
+
+function pushWashUndoSnapshot() {
+    if (typeof pushStateToWasm === 'function') {
+        try { pushStateToWasm(); } catch (_) {}
+    }
+    const values = {};
+    WASH_UNDO_KEYS.forEach(key => { values[key] = cloneWashUndoValue(state[key]); });
+    washUndoStack.push({
+        values,
+        wasm: typeof wasmGetState === 'function' ? wasmGetState() : null,
+        historyLength: Array.isArray(state.washHistory) ? state.washHistory.length : 0,
+    });
+    renderWashUndoButton();
+}
+
+function discardWashUndoSnapshot() {
+    washUndoStack.pop();
+    renderWashUndoButton();
+}
+
+function renderWashUndoButton() {
+    const button = document.getElementById('btnWashUndo');
+    if (!button) return;
+    button.disabled = washUndoStack.length === 0;
+    button.title = washUndoStack.length
+        ? `撤回上一步 · 还可撤回 ${washUndoStack.length} 步`
+        : '已回到当前角色初始状态';
+}
+
+function undoWashAction() {
+    const snapshot = washUndoStack.pop();
+    if (!snapshot) return;
+    WASH_UNDO_KEYS.forEach(key => { state[key] = cloneWashUndoValue(snapshot.values[key]); });
+    if (!Array.isArray(state.washHistory)) state.washHistory = [];
+    state.washHistory.length = Math.min(state.washHistory.length, snapshot.historyLength);
+    historyPage = 1;
+    if (snapshot.wasm && typeof wasmSetState === 'function') wasmSetState(snapshot.wasm);
+    const controls = {
+        zizhiSelect: state.zizhi,
+        sexSelect: state.sex,
+        seedInput: state.seed,
+        luckSeedInput: state.luckSeedInited ? state.luckSeed : '',
+        roleIdInput: state.roleId,
+        vipSelect: state.vip,
+    };
+    Object.entries(controls).forEach(([id, value]) => {
+        const control = document.getElementById(id);
+        if (control) control.value = String(value);
+    });
+    const dlcCheck = document.getElementById('dlcModeCheck');
+    if (dlcCheck) dlcCheck.checked = !!state.dlcMode;
+    updateAll();
+    renderWashUndoButton();
+}
+
 
 /* ── 操作日志录制器（复现手动洗脉过程） ─────────────────────────── */
 /* ── 操作日志录制器 ─────────────────────────────────────────── */
@@ -659,6 +726,7 @@ function doWash() {
 }
 
 function exchangeTalent(index) {
+    pushWashUndoSnapshot();
     pushStateToWasm();
 
     // 记录置换前的天赋名（用于操作日志回放校验）
@@ -666,10 +734,11 @@ function exchangeTalent(index) {
     const beforeName = beforeTd?.name || '';
 
     const raw = wasmExchangeTalent(index);
-    if (!raw) return;
+    if (!raw) { discardWashUndoSnapshot(); return; }
 
     const result = convertExchangeResult(raw);
     if (!result.success) {
+        discardWashUndoSnapshot();
         alert(result.error || '置换失败');
         return;
     }
@@ -1238,6 +1307,8 @@ function collectSaveRoles(saveData) {
 }
 
 function selectRoleFromSave(roleKey) {
+    washUndoStack.length = 0;
+    renderWashUndoButton();
     const list = state.saveRoles || [];
     let entry = list.find(e => e.key === String(roleKey));
     if (!entry && roleKey !== undefined && roleKey !== null && roleKey !== '') {
@@ -1485,6 +1556,7 @@ function upgradeZiZhi() {
         return;
     }
 
+    pushWashUndoSnapshot();
     state.zizhi += 1;
     const zzConfig = getZZConfig();
     document.getElementById('zizhiSelect').value = String(state.zizhi);
@@ -1500,6 +1572,7 @@ function upgradeZiZhi() {
 
 function toggleLock(index) {
     if (index >= 0 && index < state.talents.length) {
+        pushWashUndoSnapshot();
         state.talents[index].locked = !state.talents[index].locked;
         opRecordToggle(index, state.talents[index].locked);
         invalidatePurpleCache();
@@ -1519,8 +1592,10 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 
 function washOnce() {
+    pushWashUndoSnapshot();
     const result = doWash();
     if (result) { opRecordWash(1); updateAll(result); }
+    else discardWashUndoSnapshot();
 }
 
 function washMulti(times) {
@@ -1529,6 +1604,8 @@ function washMulti(times) {
     const lockedCount = state.talents.filter(t => t.locked).length;
     if (zzConfig.num_talent <= lockedCount) return;
 
+    pushWashUndoSnapshot();
+
     if (state.dlcMode) {
         const batch = [];
         for (let i = 0; i < times; i++) {
@@ -1536,7 +1613,7 @@ function washMulti(times) {
             if (!r) break;
             batch.push(r);
         }
-        if (!batch.length) return;
+        if (!batch.length) { discardWashUndoSnapshot(); return; }
         addLogEntries(batch);
         opRecordWash(batch.length);
         updateAll();
@@ -1545,7 +1622,7 @@ function washMulti(times) {
 
     pushStateToWasm();
     const rawBatch = wasmWashMulti(times);
-    if (!rawBatch || !rawBatch.length) return;
+    if (!rawBatch || !rawBatch.length) { discardWashUndoSnapshot(); return; }
     pullStateFromWasm();
 
     const batch = rawBatch.map(convertWashResult);
@@ -1560,6 +1637,8 @@ function washUntilGold() {
     const lockedCount = state.talents.filter(t => t.locked).length;
     if (zzConfig.num_talent <= lockedCount) return;
 
+    pushWashUndoSnapshot();
+
     if (state.dlcMode) {
         const batch = [];
         for (let i = 0; i < 10000; i++) {
@@ -1568,7 +1647,7 @@ function washUntilGold() {
             batch.push(r);
             if (r.wasPity || (r.talents || []).some(t => t.weight === 4)) break;
         }
-        if (!batch.length) return;
+        if (!batch.length) { discardWashUndoSnapshot(); return; }
         addLogEntries(batch);
         opRecordWash(batch.length);
         updateAll();
@@ -1577,7 +1656,7 @@ function washUntilGold() {
 
     pushStateToWasm();
     const rawBatch = wasmWashUntilGold(10000);
-    if (!rawBatch || !rawBatch.length) return;
+    if (!rawBatch || !rawBatch.length) { discardWashUndoSnapshot(); return; }
     pullStateFromWasm();
 
     const batch = rawBatch.map(convertWashResult);
@@ -8274,6 +8353,8 @@ async function initApp() {
     }
 
     document.getElementById('btnWashOnce')?.addEventListener('click', washOnce);
+    document.getElementById('btnWashUndo')?.addEventListener('click', undoWashAction);
+    renderWashUndoButton();
     document.getElementById('btnWash10')?.addEventListener('click', () => washMulti(10));
     document.getElementById('btnWash100')?.addEventListener('click', () => washMulti(100));
     document.getElementById('btnWashUntilGold')?.addEventListener('click', washUntilGold);

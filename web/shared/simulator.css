@@ -749,6 +749,12 @@ body.modal-open {
     background: linear-gradient(135deg, var(--bg-secondary), rgba(155, 107, 201, 0.12));
 }
 .btn-wash-gold:hover { border-color: var(--purple-bright); }
+.btn-wash-undo {
+    border-color: var(--gold, #c9953d);
+    color: var(--gold, #c9953d);
+}
+.btn-wash-undo:hover:not(:disabled) { border-color: var(--purple-bright); color: var(--purple-bright); }
+.btn-wash-undo:disabled { opacity: .45; cursor: not-allowed; }
 .inline-num-input {
     display: inline-block;
     width: 3.2rem;
