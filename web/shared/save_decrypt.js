@@ -27,8 +27,13 @@ function readPlainJsonBytes(bytes, fileName) {
         throw new Error('PLAIN_JSON_INVALID');
     }
     if (!parsed || typeof parsed !== 'object') throw new Error('PLAIN_JSON_INVALID');
-    const data = parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
-        ? parsed.data : parsed;
+    const toolWrapper = parsed.save && typeof parsed.save === 'object'
+        && !Array.isArray(parsed.save) && (typeof parsed.version === 'string'
+            || typeof parsed.version === 'number');
+    const data = toolWrapper
+        ? parsed.save
+        : (parsed.data && typeof parsed.data === 'object' && !Array.isArray(parsed.data)
+            ? parsed.data : parsed);
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('PLAIN_JSON_INVALID');
     if (!data.MainRole || !data.globalVariable) throw new Error('PLAIN_JSON_INVALID');
     return {
@@ -37,11 +42,13 @@ function readPlainJsonBytes(bytes, fileName) {
         channel: '',
         columns: null,
         row: null,
-        format: 'plain-json',
+        format: toolWrapper ? 'tool-json' : 'plain-json',
         // Keep the display/import format separate from the game algorithm
         // version. Consumers can now use DBVersion even for plain JSON saves.
         version: Number.isFinite(Number(data.DBVersion)) && Number(data.DBVersion) > 0
-            ? String(Number(data.DBVersion)) : '明文',
+            ? String(Number(data.DBVersion))
+            : (toolWrapper && Number.isFinite(Number(parsed.version))
+                ? String(Number(parsed.version)) : '明文'),
         file: String(fileName || '')
     };
 }

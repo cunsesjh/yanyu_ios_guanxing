@@ -2,7 +2,23 @@
 import json
 
 from yyjh.capture import retrieve
+from yyjh.config import keytables
 from yyjh.game import savefmt
+
+
+def _unwrap_import_json(payload):
+    """Return (save, wrapper_version, inner_key) for supported JSON exports."""
+    if not isinstance(payload, dict):
+        return payload, None, None
+    save = payload.get('save')
+    if isinstance(save, dict) and isinstance(payload.get('version'), (str, int)):
+        return save, payload.get('version'), payload.get('inner_key')
+    return payload, None, None
+
+
+def _valid_inner_key(value):
+    return (isinstance(value, str) and len(value) == 16
+            and value.isascii() and value.isalnum())
 
 
 class DownloadService:
@@ -66,6 +82,7 @@ class DownloadService:
         except (OSError, UnicodeError):
             raise ValueError('无法读取 JSON 文件，请检查文件和权限。') from None
 
+        data, wrapper_version, inner_key = _unwrap_import_json(data)
         roles = data.get('Roles') if isinstance(data, dict) else None
         if (not isinstance(data, dict)
                 or not isinstance(data.get('MainRole'), dict)
@@ -74,10 +91,20 @@ class DownloadService:
             raise ValueError(
                 '存档内容不完整，必须是包含 MainRole、Roles 和 Rnds 的解密 dat.json。')
 
-        version = savefmt.version_from_json(data) or data.get('DBVersion') or '未知'
+        version = savefmt.version_from_json(data)
+        if not version and wrapper_version is not None:
+            candidate = str(wrapper_version)
+            version = candidate.zfill(8) if candidate.isdigit() else None
+        version = version or data.get('DBVersion') or '未知'
         area = savefmt.server_from_json(data) or data.get('ServerID') or '未知'
+        if _valid_inner_key(inner_key) and version != '未知':
+            keytables.remember_inner_key('ios', str(version).zfill(8), inner_key)
         progress('校验成功，正在保存本地存档…')
         row = self.store.save_snapshot(data, 'ios', area, version)
-        warning = ('dat.json 已导入并保存；该文件不含登录会话，'
+        if inner_key is not None and _valid_inner_key(inner_key):
+            warning = ('提档工具 JSON 已导入并保存；已记录该版本解密密钥。'
+                       '该文件不含登录会话，如需下载最新云存档，请导入该账号的 HAR。')
+        else:
+            warning = ('dat.json 已导入并保存；该文件不含登录会话，'
                    '如需下载最新云存档，请导入该账号的 HAR。')
         return dict(row=row, session=None, warning=warning)

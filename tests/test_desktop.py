@@ -180,6 +180,34 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.store.load_snapshot(result['row']['id']), imported)
         self.assertTrue(any('校验成功' in message for message in progress))
 
+    def test_tool_export_json_imports_save_and_remembers_inner_key(self):
+        imported = dict(DATA, DBVersion=73672, ServerID=25)
+        path = Path(self.tmp.name) / 'dat.json'
+        path.write_text(json.dumps({
+            'version': 73672,
+            'inner_key': 'a1b2c3d4e5f60718',
+            'save': imported,
+        }), encoding='utf-8')
+
+        with patch('desktop.service.keytables.remember_inner_key') as remember:
+            result = DownloadService(self.store).import_json(path)
+
+        remember.assert_called_once_with('ios', '00073672', 'a1b2c3d4e5f60718')
+        self.assertIn('提档工具 JSON 已导入', result['warning'])
+        self.assertEqual(self.store.load_snapshot(result['row']['id']), imported)
+
+    def test_tool_export_invalid_inner_key_is_not_remembered(self):
+        path = Path(self.tmp.name) / 'dat.json'
+        path.write_text(json.dumps({
+            'version': 73672,
+            'inner_key': 'not-a-key',
+            'save': dict(DATA, DBVersion=73672),
+        }), encoding='utf-8')
+
+        with patch('desktop.service.keytables.remember_inner_key') as remember:
+            DownloadService(self.store).import_json(path)
+        remember.assert_not_called()
+
     def test_dat_json_import_rejects_invalid_or_incomplete_content(self):
         path = Path(self.tmp.name) / 'dat.json'
         path.write_text('{broken', encoding='utf-8')
