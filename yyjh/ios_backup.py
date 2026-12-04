@@ -167,6 +167,8 @@ def extract_and_decode_candidates(backup_dir, password, runtime='ios', progress=
                             })
                         except Exception as exc:
                             failures.append(str(exc))
+        diagnostic(f'账号/存档处理完成：候选账号数={len(account_cores)}；'
+                   f'索引匹配行数={matched_rows}；成功解码存档数={len(candidates)}')
         if candidates:
             return candidates
         if matched_rows == 0:
@@ -248,7 +250,12 @@ def _account_cores_from_backup(backup, diagnostic=lambda text: None):
 
 
 def _account_values(payload):
-    """Find possible account cores in nested Cocos preference structures."""
+    """Find possible account cores anywhere in the game's preference payloads.
+
+    Key names vary by game version, so collect plausible scalar IDs from the
+    app's own preference files. A candidate is accepted only later if its MD5
+    exactly matches a save-row ID; unrelated strings cannot select a save.
+    """
     account_keys = {
         'id', 'account', 'accountid', 'userid', 'uid', 'encryptid',
         'usercore', 'accountcore',
@@ -258,6 +265,13 @@ def _account_values(payload):
     stack = [payload]
     while stack:
         current = stack.pop(0)
+        if isinstance(current, (str, int)):
+            candidate = str(current).strip()
+            if (8 <= len(candidate) <= 128
+                    and re.fullmatch(r'[A-Za-z0-9._:@+-]+', candidate)
+                    and candidate not in values):
+                values.append(candidate)
+            continue
         if isinstance(current, dict):
             for key, value in current.items():
                 normalized = re.sub(r'[^a-z0-9]', '', str(key).lower())
@@ -275,6 +289,8 @@ def _account_values(payload):
                     nested = _decode_embedded_payload(value)
                     if nested is not None:
                         stack.append(nested)
+                elif isinstance(value, (str, int)):
+                    stack.append(value)
         elif isinstance(current, list):
             stack.extend(current)
         elif isinstance(current, bytes):

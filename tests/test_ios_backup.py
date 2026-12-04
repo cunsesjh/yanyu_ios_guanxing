@@ -79,8 +79,8 @@ def _gf_mul_test(left, right):
 
 class IOSBackupTests(unittest.TestCase):
     def test_account_parser_finds_all_cocos_account_ids_in_preferences(self):
-        values = {'servers': [{'id': 'account-id-1'}, {'accountId': 'account-id-2'}],
-                  'displayName': 'not-an-account-id'}
+        values = {'opaqueFieldV2': ['account-id-1', 'account-id-2'],
+                  'displayName': '玩家角色名'}
         encoded = base64.b64encode(json.dumps(values).encode()).decode()
         preference = f'<string name="myuseserver">{encoded}</string>'.encode()
 

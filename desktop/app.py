@@ -562,8 +562,9 @@ class MainWindow(QMainWindow):
                 selected = candidates[0]
             else:
                 labels = [
-                    f"{item['server'] or '未知区'} 区 · {item['path'].split('/')[-2]} · {item['role']}"
-                    for item in candidates
+                    f"{index + 1}. {item['server'] or '未知区'} 区 · "
+                    f"{item['path'].split('/')[-2]} · {item['role']}"
+                    for index, item in enumerate(candidates)
                 ]
                 label, accepted = QInputDialog.getItem(
                     self, '选择要导入的区服存档',
