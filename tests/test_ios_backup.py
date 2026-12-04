@@ -39,6 +39,17 @@ def _der(tag, payload):
     return bytes([tag]) + length + payload
 
 
+def _der_pair(key, value, value_tag=0x0c):
+    return _der(0x30, _der(0x0c, key.encode('ascii')) + _der(value_tag, value))
+
+
+def _keychain_der(service, key, value, value_tag=0x0c, metadata=()):
+    pairs = [_der_pair('svce', service.encode('utf-8'))]
+    pairs.extend(_der_pair(name, item) for name, item in metadata)
+    pairs.append(_der_pair(key, value, value_tag))
+    return _der(0x31, b''.join(pairs))
+
+
 def _seal_empty_nonce_gcm(key, plaintext):
     aes = AES.new(key, AES.MODE_ECB)
     ciphertext = bytearray()
@@ -145,8 +156,7 @@ class IOSBackupTests(unittest.TestCase):
         class_key = b'c' * 32
         item_key = b'i' * 16
         device_uuid = '01234567-89ab-cdef-0123-456789abcdef'
-        der = _der(0x31, _der(0x30, _der(0x0c, b'UUID') +
-                              _der(0x0c, device_uuid.encode('ascii'))))
+        der = _keychain_der(SERVICE, 'data', device_uuid.encode('ascii'))
         wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
         encrypted = _seal_empty_nonce_gcm(item_key, der)
         value = struct.pack('<III', 3, 1, len(wrapped)) + wrapped + encrypted
@@ -161,8 +171,7 @@ class IOSBackupTests(unittest.TestCase):
         other_class_key = b'x' * 32
         item_key = b'i' * 16
         device_uuid = '01234567-89ab-cdef-0123-456789abcdef'
-        der = _der(0x31, _der(0x30, _der(0x0c, b'UUID') +
-                              _der(0x0c, device_uuid.encode('ascii'))))
+        der = _keychain_der(SERVICE, 'data', device_uuid.encode('ascii'))
 
         def record(class_key, protection_class, service, plaintext):
             wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
@@ -183,14 +192,41 @@ class IOSBackupTests(unittest.TestCase):
         nested_plist = plistlib.dumps(
             {'$objects': ['$null', device_uuid], '$top': {'root': plistlib.UID(1)}},
             fmt=plistlib.FMT_BINARY)
-        der = _der(0x31, _der(0x30, _der(0x0c, b'wrapped-value') +
-                              _der(0x04, nested_plist)))
+        der = _keychain_der(SERVICE, 'wrapped-value', nested_plist, value_tag=0x04)
         wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
         encrypted = _seal_empty_nonce_gcm(item_key, der)
         value = struct.pack('<III', 3, 1, len(wrapped)) + wrapped + encrypted
         keychain = {'genp': [{'svce': SERVICE, 'v_Data': value}]}
 
         self.assertEqual(device_value_from_keychain(keychain, {1: class_key}), device_uuid)
+
+    def test_keychain_item_uuid_metadata_is_not_used_as_device_uuid(self):
+        class_key = b'c' * 32
+        item_key = b'i' * 16
+        item_uuid = '11111111-2222-3333-4444-555555555555'
+        device_uuid = 'fedcba98-7654-3210-fedc-ba9876543210'
+        der = _keychain_der(SERVICE, 'data', device_uuid.encode('ascii'),
+                            metadata=(('UUID', item_uuid.encode('ascii')),))
+        wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
+        encrypted = _seal_empty_nonce_gcm(item_key, der)
+        value = struct.pack('<III', 3, 1, len(wrapped)) + wrapped + encrypted
+        keychain = {'genp': [{'svce': SERVICE, 'v_Data': value}]}
+
+        self.assertEqual(device_value_from_keychain(keychain, {1: class_key}), device_uuid)
+
+    def test_unrelated_service_uuid_is_never_used(self):
+        class_key = b'c' * 32
+        item_key = b'i' * 16
+        uuid = '01234567-89ab-cdef-0123-456789abcdef'
+        der = _keychain_der('another.app.service', 'data', uuid.encode('ascii'))
+        wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
+        encrypted = _seal_empty_nonce_gcm(item_key, der)
+        value = struct.pack('<III', 3, 1, len(wrapped)) + wrapped + encrypted
+        # The outer plist claims the desired service, but the authenticated
+        # DER record does not; only the decrypted service must be trusted.
+        keychain = {'genp': [{'svce': SERVICE, 'v_Data': value}]}
+
+        self.assertIsNone(device_value_from_keychain(keychain, {1: class_key}))
 
     def test_outer_key_derivation_matches_extraction_tool_formula(self):
         account = '12345678901'
@@ -212,8 +248,7 @@ class IOSBackupTests(unittest.TestCase):
         device_uuid = '01234567-89ab-cdef-0123-456789abcdef'
         class_key = b'c' * 32
         item_key = b'i' * 16
-        der = _der(0x31, _der(0x30, _der(0x0c, b'UUID') +
-                              _der(0x0c, device_uuid.encode('ascii'))))
+        der = _keychain_der(SERVICE, 'data', device_uuid.encode('ascii'))
         wrapped = AES.new(class_key, AES.MODE_KW).seal(item_key)
         v_data = struct.pack('<III', 3, 1, len(wrapped)) + wrapped + _seal_empty_nonce_gcm(item_key, der)
         keychain = plistlib.dumps({'genp': [{'svce': SERVICE, 'v_Data': v_data}]}, fmt=plistlib.FMT_BINARY)

@@ -177,28 +177,21 @@ def _items(keychain):
 
 
 def device_value_from_keychain(keychain, class_keys, service=SERVICE):
-    """Return the UUID stored under the game's keychain service."""
-    items = list(_items(keychain))
-    # Prefer the known service, but do not require it: iOS and extraction
-    # tools have changed the service/agrp names across releases.
-    items.sort(key=lambda item: 0 if _text(item.get('svce') or item.get('service')) == service else 1)
-    for item in items:
-        item_service = _text(item.get('svce') or item.get('service'))
-        if service and item_service == service:
-            pass
-        elif service and item_service and 'yanyu' not in item_service.lower() and 'lanjing' not in item_service.lower():
-            # Still inspect records without a service name; skip unrelated
-            # records that clearly belong to another application.
-            if not item.get('v_Data'):
-                continue
-        if not isinstance(item, dict):
-            continue
+    """Return the UUID stored under the exact game keychain service."""
+    for item in _items(keychain):
         record = _unwrap_item(item, class_keys)
-        if record:
-            for value in record.values():
-                device_value = _device_uuid_from_value(value)
-                if device_value:
-                    return device_value
+        # The authoritative service is inside decrypted DER, not the outer
+        # plist row. Match the extraction utility's order exactly.
+        if not record or _text(record.get('svce')) != service:
+            continue
+        # These are keychain item metadata, not the stored device value.
+        # In particular, DER `UUID` identifies the keychain item itself.
+        for key, value in record.items():
+            if key in ('svce', 'acct', 'agrp', 'pdmn', '_cls', 'UUID'):
+                continue
+            device_value = _device_uuid_from_value(value)
+            if device_value:
+                return device_value
     return None
 
 
